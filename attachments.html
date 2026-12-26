@@ -16,6 +16,14 @@
 .vl-drop{outline:2px dashed var(--accent);outline-offset:3px}
 #vl-shelf{width:min(450px,92vw);max-height:84dvh;overflow:auto;margin:auto;border-radius:18px;background:var(--sheet);color:var(--ink);border:1px solid var(--rule);padding:22px;font:14px var(--f-body,sans-serif)}
 #vl-shelf::backdrop{background:#11182755;backdrop-filter:blur(3px)}
+#vl-shelf select,#vl-memory{border:1px solid var(--rule);border-radius:8px;background:var(--sheet);color:inherit;font:inherit;padding:5px}
+#vl-shelf-list .vl-file{flex-wrap:wrap}
+#vl-shelf-list strong{min-width:90px}
+#vl-shelf details{border-top:1px solid var(--rule);margin-top:16px;padding-top:12px}
+#vl-shelf summary{cursor:pointer}
+#vl-memory{width:100%;height:170px;resize:vertical;box-sizing:border-box;margin:12px 0}
+.vl-usage{font-size:13px;color:var(--ink-2);margin:10px 0;overflow-wrap:anywhere;line-height:1.8}
+.vl-usage summary{cursor:pointer;width:fit-content}
 #vl-shelf header{display:flex;align-items:center;justify-content:space-between;font-size:18px}
 #vl-shelf p{margin:12px 0}
 #vl-shelf-list{display:grid;gap:7px}
@@ -25,9 +33,12 @@
 </style>
 <dialog id="vl-shelf" aria-label="项目资料库">
 <header><strong>项目资料库</strong><button type="button" id="vl-close">关闭</button></header>
-<p>本项目每次提问都会将这些图片和文档内容发给 Codex。长文档按问题选取片段。移除后不再引用原文件，已有问答仍保留。</p>
+<p>自动模式按问题选取资料。仅手动时请在问题中写出文件名。停用后仍可在本机阅读。全文分析可能分批调用 Codex。</p>
 <div id="vl-shelf-list"></div>
 <button type="button" id="vl-store">＋ 添加资料</button>
+<details><summary>学习记忆</summary>
+<textarea id="vl-memory" aria-label="本项目学习记忆" maxlength="1600" placeholder="答题进展和学习偏好会保存在这里，也可以自行填写。"></textarea>
+<button type="button" id="vl-save-memory">保存记忆</button></details>
 <output role="status"></output>
 </dialog>
 <script>
@@ -77,7 +88,7 @@ window.vlFiles=(()=>{
         name.title=item.name;row.append(name);
         if(item.pages)row.append(button('阅读 · '+item.pages+' 页','阅读 '+item.name,()=>window.vlPDF.open(item,null,key),'keep'));
         if(item.error)row.append(element('span',item.error));
-        else if(!item.id)row.append(element('span','正在解析…'));
+        else if(!item.id)row.append(element('span','正在本地解析或识别文字…'));
         else row.append(button(item.keep?'加入资料库 ✓':'仅本次 ▾',item.keep?'改为仅本次':'加入项目资料库',()=>{item.keep=!item.keep;draw()},item.keep?'keep':''));
         row.append(button('×','移除 '+item.name,()=>{
           items.splice(items.indexOf(item),1);window.vlPDF.forget(item.id);discard(item.id);draw();
@@ -101,6 +112,17 @@ window.vlFiles=(()=>{
       draw();
     }
   }
+  const memory=document.getElementById('vl-memory');
+  async function loadMemory(){
+    memory.disabled=true;
+    try{memory.value=(await request('api/memory')).text;memory.disabled=false}
+    catch{output.textContent='无法读取学习记忆。'}
+  }
+  document.getElementById('vl-save-memory').onclick=async()=>{
+    if(memory.disabled)return;
+    try{await request('api/memory','PUT',{text:memory.value});output.textContent='已保存学习记忆。'}
+    catch(e){output.textContent=e.message}
+  };
   function drawLibrary(){
     document.querySelectorAll('.vl-library').forEach(b=>b.textContent='资料库'+(library.length?' · '+library.length:''));
     list.replaceChildren();
@@ -111,6 +133,18 @@ window.vlFiles=(()=>{
       row.append(title);
       if(f.pages)row.append(button('阅读 · '+f.pages+' 页','阅读 '+f.name,()=>{shelf.close();window.vlPDF.open(f)},'keep'));
       else row.append(element('span',f.image?'图片':f.chars+' 字'));
+      const mode=element('select','');
+      mode.setAttribute('aria-label',f.name+' 读取模式');
+      for(const [value,label] of [['auto','自动'],['manual','仅手动'],['off','停用']])mode.add(new Option(label,value));
+      mode.value=f.mode||'auto';
+      mode.onchange=async()=>{
+        mode.disabled=true;
+        try{
+          library=await request('api/library','PUT',{id:f.id,mode:mode.value});
+          drawLibrary();output.textContent='读取模式已保存。';
+        }catch(e){mode.disabled=false;mode.value=f.mode;output.textContent=e.message}
+      };
+      row.append(mode);
       row.append(button('移除','移除 '+f.name,async()=>{
         if(!confirm('从当前项目资料库移除「'+f.name+'」？'))return;
         try{await request('api/library?id='+f.id,'DELETE');window.vlPDF.forget(f.id);await sync()}catch{output.textContent='移除失败，请重试。'}
@@ -125,7 +159,7 @@ window.vlFiles=(()=>{
   }
   store.onclick=()=>choose(async files=>{
     if(files.length>8){output.textContent='一次最多 8 个文件。';return}
-    store.disabled=true;output.textContent='正在读取…';
+    store.disabled=true;output.textContent='正在本地解析或识别文字…';
     const items=[];
     try{
       for(const f of files)items.push(await upload(f));
@@ -152,11 +186,11 @@ window.vlFiles=(()=>{
     keys.set(tray,key);
     const plus=button('＋','添加附件',()=>choose(files=>add(key,files)),'vl-add');
     plus.title=hint;bar.prepend(plus);
-    if(!home&&!card)bar.append(button('资料库'+(library.length?' · '+library.length:''),'项目资料库',()=>{output.textContent='';drawLibrary();shelf.showModal();sync()},'vl-library'));
+    if(!home&&!card)bar.append(button('资料库'+(library.length?' · '+library.length:''),'项目资料库',()=>{output.textContent='';drawLibrary();shelf.showModal();sync();loadMemory()},'vl-library'));
     draw(tray);
   }
   sync();
-  return {mount,sync,
+  return {mount,sync,disabled(id){return library.some(f=>f.id===id&&f.mode==="off")},
     async again(key,file,data){
       const items=pending.get(key)||[];
       if(items.length>=8)throw Error('一次最多添加 8 个文件。');

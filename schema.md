@@ -95,3 +95,9 @@
 一条备注就是 `thread` 相同的一串问答；它挂在 `anchor.qa` 那个问答的回答上，那个问答在哪一页，备注就在哪一页的侧栏里。备注里还能再长备注，一层层下去。
 
 旧版本留下的字段（`topic.json` 的 `root`、`base`；问答里的 `tier`、`focus`、`angles`、`ctx`、`pano`、`extra`；`data/meta/map.json`）页面不再用，留着不影响。问答里的 `extra` 还会接在原回答后面显示。
+
+## Codex 项目资料与进度
+
+- 项目内的 `library/<id>.mode` 保存 auto、manual 或 off，缺省为 auto。新 PDF 的资料记录增加 ocr 对象，按从 1 开始的页码存文字。旧资料的补充识别结果保存在同目录的 `<id>.ocr`，移除文件时一并清理。
+- `data/memory.json` 保存可编辑的 text 字段，最多 1600 字符。回答末行可选的 memory 对象更新掌握、在学、复习、偏好，未返回时保留已有内容。
+- 问答可选 stats 字段包含 usage、calls、history、other、memory 和 updated。usage 的 input_tokens 包含 cached_input_tokens，另有 output_tokens。pdfSources 的 visual、ocr 区分页图、识别文字和原生文字。旧记录无需迁移。

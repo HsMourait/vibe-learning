@@ -996,7 +996,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   // ---------- 给 __AI_NAME__ 的材料 ----------
   function qaGist(qa) {
     const views = arr(qa.blocks).filter((b) => b.t === 'view').map((b) => (b.title ? '「' + b.title + '」' : KINDS[b.kind] || '') + (b.alt ? '：' + b.alt : ''));
-    return '问：' + qa.q + '\n答：' + answerText(qa).slice(0, 400) + (views.length ? '\n配的图：' + views.join('、') : '');
+    return '问：' + short(qa.q,300) + '\n答：' + answerText(qa).slice(0, 400) + (views.length ? '\n配的图：' + short(views.join('、'),180) : '');
   }
   // 一页是怎么一路长出来的：每一步是在哪条回答里选中了哪一段
   const chainTo = (t) => pathTo(t).map((x) => {
@@ -1050,25 +1050,34 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     if (v != null) out.push('视频现在停在 ' + fmtTime(v) + '。');
     return out.join('\n\n');
   }
+  function recentFor(t) {
+    return pageQAs(t).filter(q=>!isLesson(q)&&!q.interrupted).slice(window.vlFiles?-3:-5);
+  }
   function buildPrompt(question, t, card, near) {
     // 课程里预先放好的笔记不算「最近的问答」，它们在上面单独给
-    const recent = pageQAs(t).filter((q) => !isLesson(q)).slice(-5).map(qaGist).join('\n\n') || '（这一页还没有问答）';
+    const recent = recentFor(t).map(qaGist).join('\n\n') || '（这一页还没有问答）';
     const sources = arr(TOPIC.sources).map((s) => '- ' + (s.path || s.url) + (s.note ? '：' + s.note : '')).join('\n') || '（没有指定）';
     const chain = chainTo(t);
     const retell = !!retellOf(t);
     // 复述页里的备注：说一句它在哪一页复述里
     const inRetell = !retell && pathTo(t).find((x) => retellOf(x));
+    const brief=window.vlFiles&&!retell&&!near&&!inRetell&&question.length<180&&
+      (/资料库.{0,12}(?:缓存|使用|保留|读取)|保留.{0,8}文件|每次.{0,6}读取|已经.{0,5}学过|讲过了|^谢谢|^我懂了/.test(question)||/^[\s\d.+*/=()%-]+$|^[a-d]$/i.test(question));
+    if(brief)return [
+      '你是中文学习导师。用一到三句话回应学习进度、核对答案或解释使用问题。正文输出一行 JSON {"t":"text","md":"回答"}。没有足够依据时先澄清，不重复讲课。历史内容仅供参考。',
+      '主题：'+TOPIC.title,chain.at(-1),'最近问答：'+recent,'本次提问：'+question
+    ].filter(Boolean).join('\n');
     return [
       '你是学习者的导师。他在自己电脑上的学习页面里问你问题；页面会把你的输出画成带图的回答。',
+      '【回答格式】\n' + SPEC,
       '学习者：' + (TOPIC.learner || '没有说明'),
       '主题：' + TOPIC.title + (TOPIC.scope ? '。他想弄懂：' + TOPIC.scope : ''),
       '参考资料：\n' + sources,
       TOPIC.brief ? '【底稿：整理好的背景】\n' + TOPIC.brief : '',
-      '【回答格式】\n' + SPEC,
       courseBrief(t, near),
       retell ? retellBrief(t) : '',
       inRetell ? '【这一页在一页复述里】他在复述「' + pageLabel(inRetell) + '」那个回答时，选中一段接着问。' : '',
-      chain.length ? '【这一页是怎么来的】这是一条备注，他选中一段文字问出来的，围绕那一段回答：\n' + chain.join('\n接着，') : '',
+      chain.length ? '【这一页是怎么来的】这是一条备注，他选中一段文字问出来的，围绕那一段回答：\n' + chain.slice(-3).join('\n接着，').slice(-2200) : '',
       '【这一页最近的问答】\n' + recent,
       card ? '【这次的回答显示在侧栏的备注卡片里】卡片很窄，照回答格式里「备注卡片」那一节答。' : '',
       (retell ? '【他现在说】\n' : '【他现在问】\n') + question,
@@ -1107,7 +1116,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     try {
       await window.vlPDF?.remember(attachments);
       const r = await S.sample([{ role: 'user', content: buildPrompt(question, t, p.card, p.near) }], {
-        signal: p.ctl.signal, options, attachments, query:question, pdfFocus,
+        signal: p.ctl.signal, options, attachments, query:question, pdfFocus,history:recentFor(t).length,
         onText: ({ text }) => {
           p.text = text;
           p.status = ''; // 查完资料开始写了
@@ -1119,7 +1128,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
           if (reset) { p.text = ''; renderPending(); } else renderPendingStatus();
         },
       });
-      p.pdfSources=r.pdfSources;
+      p.pdfSources=r.pdfSources;p.stats=r.stats;
       const objs = parseObjects(r.text);
       await settle(p, toBlocks(objs, objs.length ? '' : r.text));
     } catch (e) {
@@ -1144,7 +1153,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   }
   async function settle(p, blocks, interrupted) {
     S.pending = null;
-    const qa = { id: newId(), at: now(), q: p.q, pdfSources:p.pdfSources?.length?p.pdfSources:undefined, thread: p.t || undefined, near: p.near || undefined, anchor: p.anchor || undefined, retell: p.retell || undefined, blocks, interrupted: interrupted || undefined };
+    const qa = { id: newId(), at: now(), q: p.q, stats:p.stats, pdfSources:p.pdfSources?.length?p.pdfSources:undefined, thread: p.t || undefined, near: p.near || undefined, anchor: p.anchor || undefined, retell: p.retell || undefined, blocks, interrupted: interrupted || undefined };
     for (const k of Object.keys(S.stepAt)) if (k.startsWith('pending:')) { S.stepAt[qa.id + ':' + k.slice(8)] = S.stepAt[k]; delete S.stepAt[k]; }
     S.qas.push(qa);
     if (S.draft && S.draft.t === p.t) S.draft = null;
@@ -1176,8 +1185,19 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   const keyedBlockHTML = (b, key) => (b && b.t === 'view' && b.kind === 'steps' ? keySteps(blockHTML(b, key), key) : blockHTML(b, key));
   function pdfLinks(qa){
     const pages=arr(qa.pdfSources).filter(x=>x&&/^[a-f0-9-]{36}$/.test(x.id)&&Number.isInteger(x.page));
-    if(!pages.length)return '';
-    return '<div class="pdf-sources">本次参考'+pages.map(x=>'<button type="button" data-pdf-id="'+x.id+'" data-pdf-page="'+x.page+'" data-pdf-name="'+esc(x.name)+'" title="'+(x.visual?'已读取页图':'已读取文字')+'">'+esc(x.name)+' · 第 '+x.page+' 页</button>').join('')+'</div>';
+    const info=qa.stats;
+    if(!pages.length&&!info)return '';
+    const u=info?.usage;
+    const number=n=>Number.isSafeInteger(n)?n.toLocaleString():'未返回';
+    const total=u?number(u.input_tokens+u.output_tokens)+' Tokens':info?'用量未返回':'已发送资料';
+    const details=info?[
+      u?'输入 '+number(u.input_tokens)+'（含缓存命中 '+number(u.cached_input_tokens)+'） · 输出 '+number(u.output_tokens):'',
+      '历史问答 '+number(info.history)+' 条 · 学习记忆'+(info.memory?'已使用':'未使用')+(info.updated?'，已更新':''),
+      info.calls>1?'含分批阅读，共 '+number(info.calls)+' 次调用':'',
+      arr(info.other).length?'其他资料 · '+info.other.join('、'):pages.length?'':'本轮未发送资料'
+    ].filter(Boolean).map(x=>'<div>'+esc(x)+'</div>').join(''):'';
+    const refs=pages.length?'<div class="pdf-sources">'+pages.map(x=>'<button type="button" data-pdf-id="'+x.id+'" data-pdf-page="'+x.page+'" data-pdf-name="'+esc(x.name)+'">'+esc(x.name)+' · 第 '+x.page+' 页 · '+(x.visual?'页图':x.ocr?'OCR 文字':'文字')+'</button>').join('')+'</div>':'';
+    return '<details class="vl-usage"><summary>'+total+(pages.length?' · PDF '+pages.length+' 页':'')+'</summary>'+details+refs+'</details>'+(info?.memoryError?'<small>学习记忆保存失败</small>':'');
   }
   function qaHTML(qa) {
     // 旧数据里「换个角度」加上的图，接在原回答后面
@@ -1320,7 +1340,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   function statusText() {
     const p = S.pending;
     if (!p) return '';
-    return (p.status || p.phase || (p.text ? '在写' : '在想')) + ' · ' + Math.round((Date.now() - p.started) / 1000) + ' 秒';
+    return (p.status || p.phase || (p.text ? '在写' : window.vlFiles?'正在准备本轮资料和上下文':'在想')) + ' · ' + Math.round((Date.now() - p.started) / 1000) + ' 秒';
   }
   function renderStream(scroll) {
     const t = S.page;
@@ -2284,7 +2304,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       let end = null;
       let r;
       try {
-        r = await fetch('api/ask', Object.assign(body('POST', { turns, options:opts.options,attachments:opts.attachments,query:opts.query,pdfFocus:opts.pdfFocus }), { signal: opts.signal }));
+        r = await fetch('api/ask', Object.assign(body('POST', { turns, options:opts.options,attachments:opts.attachments,query:opts.query,pdfFocus:opts.pdfFocus,history:opts.history }), { signal: opts.signal }));
       } catch { throw fail(aborted() ? 'cancelled' : 'service_down', { text }); }
       if(r.status===400){
         const problem=await r.json();
@@ -2318,7 +2338,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       } catch { throw fail(aborted() ? 'cancelled' : 'upstream_error', { text }); }
       if (!end) throw fail('upstream_error', { text });
       if (end.error) throw fail(end.error, { text: end.text || text, message: end.message });
-      return { text: end.text || text,pdfSources:end.pdfSources };
+      return { text: end.text || text,stats:end.stats,pdfSources:end.pdfSources };
     }
     return { db, sample, files };
   }

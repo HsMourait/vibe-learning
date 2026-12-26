@@ -23,9 +23,12 @@
     "node": ">=18"
   },
   "dependencies": {
+    "@tesseract.js-data/chi_sim": "^1.0.0",
+    "@tesseract.js-data/eng": "^1.0.0",
     "@xmldom/xmldom": "^0.9.12",
     "fflate": "^0.8.4",
     "pdf-parse": "^2.4.5",
-    "pdfjs-dist": "5.4.296"
+    "pdfjs-dist": "5.4.296",
+    "tesseract.js": "^6.0.1"
   }
 }

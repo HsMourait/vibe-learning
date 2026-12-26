@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {selectPages,pagesOf} from '../pdf.mjs';
+import {selectPages,pagesOf,pdfContext} from '../pdf.mjs';
 import {stage,resolveQuestion,readPdf,removeFile,library} from '../attachments.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -17,14 +17,15 @@ test('page numbers, chapter names and text matching; older library records',()=>
 });
 
 // Minimal self-contained PDF with a vector-only page and no text layer.
-function diagram(){
+function diagram(count=1){
   const stream='0 0 1 rg 20 20 100 90 re f\n';
-  const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids [3 0 R] /Count 1 >>',
+  const objects=['<< /Type /Catalog /Pages 2 0 R >>','<< /Type /Pages /Kids ['+Array.from({length:count},(_,i)=>(i?i+4:3)+' 0 R').join(' ')+'] /Count '+count+' >>',
     '<< /Type /Page /Parent 2 0 R /Resources << >> /MediaBox [0 0 200 150] /Contents 4 0 R >>',
     '<< /Length '+stream.length+' >>\nstream\n'+stream+'endstream'];
-  let s='%PDF-1.4\n',xref='xref\n0 5\n0000000000 65535 f \n';
+  while(objects.length<count+3)objects.push(objects[2]);
+  let s='%PDF-1.4\n',xref='xref\n0 '+(objects.length+1)+'\n0000000000 65535 f \n';
   objects.forEach((o,i)=>{xref+=String(s.length).padStart(10,'0')+' 00000 n \n';s+=(i+1)+' 0 obj\n'+o+'\nendobj\n'});
-  return Buffer.from(s+xref+'trailer\n<< /Size 5 /Root 1 0 R >>\nstartxref\n'+s.length+'\n%%EOF').toString('base64');
+  return Buffer.from(s+xref+'trailer\n<< /Size '+(objects.length+1)+' /Root 1 0 R >>\nstartxref\n'+s.length+'\n%%EOF').toString('base64');
 }
 test('visual-only PDF can be read, rendered, cited and cleaned up',async t=>{
   fs.mkdirSync('work',{recursive:true});
@@ -68,4 +69,20 @@ test('named PDF takes precedence over a different open reader; out-of-range cann
   const both=await resolveQuestion(dir,[],'对比甲.pdf和乙.pdf');
   both.finish(true);
   assert.equal(both.images.length,2);
+});
+
+test('nine scanned pages can be read by number, as OCR or in visual batches',async()=>{
+  const f={id:'book',ext:'pdf',name:'插图.pdf',data:diagram(9),text:'\f'.repeat(8),pdfIndex:1,ocr:{}};
+  for(let i=1;i<=9;i++)f.ocr[i]='识别文字'.repeat(20)+(i===8?'惯性定律':'');
+  let n=0;
+  const image=()=>++n;
+  const byNumber=await pdfContext([f],'读第8页',null,image);
+  assert.deepEqual(byNumber.sources.map(p=>p.page),[8]);
+  assert.equal(n,1);
+  const byText=await pdfContext([f],'解释惯性定律',null,image);
+  assert.equal(byText.sources[0].ocr,true);
+  assert.equal(n,1);
+  const full=await pdfContext([f],'逐页说明图表',null,image);
+  assert.deepEqual(full.batches.map(b=>b.images.length),[4,4,1]);
+  assert.deepEqual(full.sources.map(p=>p.page),[1,2,3,4,5,6,7,8,9]);
 });

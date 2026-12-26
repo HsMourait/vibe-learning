@@ -33,7 +33,7 @@ if (!chrome) {
 const readJson = (f) => { try { return JSON.parse(fs.readFileSync(f, 'utf8')); } catch { return null; } };
 const col = (name) => { try { return fs.readdirSync(path.join(dir, 'data', name)).filter((n) => n.endsWith('.json')).map((n) => readJson(path.join(dir, 'data', name, n))).filter(Boolean); } catch { return []; } };
 const fixture = {
-  id: 'zz-check', at: '9999-01-01T00:00:00Z', q: '（排版检查用的样例：11 种图）',
+  id: 'zz-check', stats:{usage:{input_tokens:120,cached_input_tokens:50,output_tokens:10},history:2,memory:true}, at: '9999-01-01T00:00:00Z', q: '（排版检查用的样例：11 种图）',
   marks: [{ start: 0, end: 5, text: '一句话回答' }],
   qmarks: [{ start: 1, end: 5, text: '排版检查' }],
   blocks: [
@@ -207,6 +207,15 @@ const runner = `<script>
   };
   const steps = [
     () => checkStream(),
+    () => {
+      const usage=sample()?.parentElement.querySelector('.vl-usage');
+      if(!usage||usage.open||!usage.textContent.includes('130 Tokens'))out.push({where:'用量',kind:'合计或默认折叠异常',detail:''});
+      else {
+        usage.querySelector('summary').click();
+        if(!usage.open||!usage.textContent.includes('缓存命中 50'))out.push({where:'用量',kind:'展开用量失败',detail:''});
+        usage.open=false;
+      }
+    },
     () => {
       // 一张图分几页亮出来：只有一张图；第一页只有底子，翻一页多一样，只在第 2 页的那圈到第 3 页藏起来；最后停在第 2 页，看重画后还在不在
       const st = layer();

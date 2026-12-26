@@ -37,13 +37,12 @@ export function selectPages(pages,query='',focus){
   const numeric=q.replace(/[一二三四五六七八九十百千零]+(?=页|章|节)/g,numeral);
   for(const m of numeric.matchAll(/(?:第)?(\d+)(?:页?[-–—~～到至]第?(\d+))?页|(?:page|p\.)(\d+)/g)){
     const start=Number(m[1]||m[3]),end=Number(m[2]||start);
-    for(let i=start;i<=Math.min(end,pages.length)&&wanted.size<24;i++) if(i>0) wanted.add(i);
+    for(let i=start;i<=Math.min(end,pages.length);i++) if(i>0) wanted.add(i);
   }
   if(/(?:\d页|(?:page|p\.)\d)/.test(numeric)) return [...wanted];
   const chapter=numeric.match(/第\d+[章节]/)?.[0];
   if(focus && !chapter)return pages[focus-1]!==undefined?[focus]:[];
-  const terms=new Set(q.match(/[a-z0-9_]{2,}/g)||[]);
-  for(const m of q.matchAll(/(?=([\u3400-\u9fff]{2}))/g)) if(terms.size<40)terms.add(m[1]);
+  const terms=searchTerms(query);
   const ranked=pages.map((text,i)=>{
     const body=text.toLowerCase().replace(/\s+/g,'');
     const head=body.slice(0,220).replace(/chapter(\d+)/g,'第$1章').replace(/[一二三四五六七八九十百千零]+(?=章|节)/g,numeral);
@@ -54,7 +53,7 @@ export function selectPages(pages,query='',focus){
   const first=ranked.find(r=>r.hit);
   if(first){
     const stop=ranked.slice(first.page).find(r=>/第[\d一二三四五六七八九十百]+章/.test(pages[r.page-1].slice(0,80)));
-    return ranked.slice(first.page-1,stop?stop.page-1:undefined).map(r=>r.page).slice(0,24);
+    return ranked.slice(first.page-1,stop?stop.page-1:undefined).map(r=>r.page);
   }
   ranked.sort((a,b)=>b.score-a.score);
   if(ranked[0]?.score){
@@ -67,69 +66,76 @@ export function selectPages(pages,query='',focus){
     }
     return hits;
   }
-  return ranked.slice(0,12).map(r=>r.page);
+  return [];
 }
 
+export function sparsePages(pages){
+  const counts=new Map();
+  const clean=pages.map(s=>s.replace(/\s+/g,''));
+  for(const s of clean) counts.set(s,(counts.get(s)||0)+1);
+  return clean.flatMap((s,i)=>s.length<45||counts.get(s)>1?[i+1]:[]);
+}
+export async function scanPdf(buffer,pages,signal){
+  const sparse=sparsePages(pages);
+  if(!sparse.length)return {};
+  const {recognize}=await import('./ocr.mjs');
+  return withPdf(buffer,parser=>recognize(parser,sparse,signal));
+}
+export const wholeDocument=q=>/全文|整份|全书|整本|整篇|全部页|所有页|逐页|每一页|通读|全卷|整张试卷|整套|全篇|整册|整个\s*(?:pdf|文档|文件)/i.test(q);
+export const pageRequest=q=>/(?:[\d一二三四五六七八九十百零]+\s*[页章]|(?:page|p\.)\s*\d|这页|本页|当前页)/i.test(q);
+export function searchTerms(query){
+  const q=query.toLowerCase().replace(/讲解|解释|请问|一下|分析|总结|介绍|概括|整理|概述|对比|比较|阅读|提炼|归纳|说说|重点|讲讲|主要|梳理|知识点|概览|讲了|讲的|分别|概念|这篇|读取|一下子|一遍|本书|这本|一份|学习|出题|知识|大意|提纲|列出|什么|资料|有没有|文档|文件|附件|考点|帮我|这个|怎么|根据|这份|相关|关于|题目|中的|是否|可以|内容|试卷|里面|哪个|教材|pdf/g,' ');
+  return [...new Set([...(q.match(/[a-z0-9_]{2,}/g)||[]),...[...q.matchAll(/(?=([\u3400-\u9fff]{2}))/g)].map(m=>m[1])])].slice(0,40);
+}
 export async function pdfContext(files,question,focus,addImage,signal,attached=[]){
-  const pdfs=files.filter(f=>f.ext==='pdf');
-  if(!pdfs.length) return {text:'',sources:[]};
-  const named=pdfs.filter(f=>question.toLowerCase().includes(f.name.toLowerCase()));
-  const open=pdfs.find(f=>f.id===focus?.id);
-  if(focus?.id&&!open&&!named.length)throw Error('当前 PDF 已不可用，请重新添加。');
-  const multiple=/对比|比较|所有|全部|分别|compare/i.test(question);
-  const fresh=pdfs.filter(f=>attached.includes(f.id));
-  const targets=named.length?named:multiple?pdfs:fresh.length?fresh:open?[open]:pdfs;
-  const choices=targets.map(f=>{
-    const pages=pagesOf(f);
-    const active=focus?.id===f.id && Number.isInteger(focus.page);
-    const selected=selectPages(pages,question.replaceAll(f.name,''),active&&!multiple?focus.page:null);
-    const priority=active?3:question.includes(f.name)?2:selected.some(i=>pages[i-1].trim())?0:1;
-    return {f,pages,selected,priority};
-  }).sort((a,b)=>b.priority-a.priority);
-  const sources=[];
-  let room=4;
-  // Share the visual budget between documents before assigning extra pages.
-  for(const c of choices) c.visual=[];
-  for(let i=0;i<4&&room;i++)for(const c of choices){
-    if(!room||!c.selected[i])continue;
-    c.visual.push(c.selected[i]);room--;
+  const sources=[],batches=[];
+  let batch;
+  function add(part,image){
+    if(!batch||(image&&batch.images.length>=4)||batch.text.length+part.length>32000){
+      batch={images:[],text:''};batches.push(batch);
+    }
+    if(image){
+      batch.images.push(image);
+      part+=' 随附第 '+batch.images.length+' 张 PDF 页图';
+    }
+    batch.text+=part+'\n';
   }
-  const maxText=Math.floor(42000/files.filter(f=>!f.image).length);
-  const sections=[];
-  for(const {f,pages,selected,visual} of choices){
-    const header='【'+f.name+'，共 '+pages.length+' 页】';
-    if(!selected.length){sections.push(header+'未找到指定页码。');continue}
-    const parts=[header];
-    if(visual.length){
-      try {
-        await withPdf(Buffer.from(f.data,'base64'),async parser=>{
-          const info=await parser.getInfo({parsePageInfo:true,partial:visual});
-          for(const n of visual){
-            signal?.throwIfAborted();
-            const dims=info.pages.find(p=>p.pageNumber===n);
-            if(!dims?.height||!dims.width)throw Error('page');
-            const scale=Math.min(1500/dims.width,2200/dims.height);
-            const shot=await parser.getScreenshot({partial:[n],scale,imageBuffer:true,imageDataUrl:false});
-            const index=addImage(shot.pages[0].data,'png');
-            parts.push('随附图片 '+index+' 是本文件第 '+n+' 页。');
-            sources.push({id:f.id,name:f.name,page:n,visual:true});
-          }
-        });
-      } catch(e) {
-        if(signal?.aborted)throw e;
-        if(visual.some(n=>!pages[n-1].trim()))throw Error('无法渲染 '+f.name+' 的指定页，请检查文件或换一页。');
-        parts.push('部分页图未能读取，只能参考提取文字。');
+  for(const f of files.filter(f=>f.ext==='pdf')){
+    const native=pagesOf(f);
+    const pages=native.map((s,i)=>f.ocr?.[i+1]||s);
+    const q=files.reduce((s,file)=>s.replaceAll(file.name,''),question);
+    const active=f.id===focus?.id;
+    const explicit=pageRequest(q);
+    const all=wholeDocument(q)&&!explicit;
+    const named=question.includes(f.name)||attached.includes(f.id);
+    const visual=/图表|插图|截图|公式|图中|框图|看图|页图|原图|版式|表格|示意图|电路图|diagram|chart/i.test(q);
+    let selected=selectPages(pages,q,active&&!all?focus.page:null);
+    if(all||(!selected.length&&!explicit&&(named||f.requested)&&!searchTerms(q).length))
+      selected=pages.map((_,i)=>i+1);
+    if(!selected.length&&!explicit&&named&&(!pages.some(s=>s.trim())||attached.includes(f.id)))selected=pages.map((_,i)=>i+1);
+    if(!selected.length)continue;
+    if(!explicit&&!all&&!named&&!f.requested)selected=selected.slice(0,3);
+    const sparse=new Set(sparsePages(native));
+    const asImage=n=>visual||!pages[n-1].trim()||(sparse.has(n)&&(explicit||active||pages[n-1].length<45));
+    async function collect(parser){
+      for(const n of selected){
+        signal?.throwIfAborted();
+        const label='【'+f.name+' · 第 '+n+' 页 / 共 '+pages.length+' 页】';
+        const image=asImage(n);
+        if(image){
+          const shot=await parser.getScreenshot({partial:[n],desiredWidth:1450,imageBuffer:true,imageDataUrl:false});
+          add(label,addImage(shot.pages[0].data,'png'));
+        }else{
+          const s=pages[n-1];
+          for(let pos=0;pos<s.length;pos+=28000)add(label+(f.ocr?.[n]?'（本地 OCR，可能有误）':'')+'\n'+s.slice(pos,pos+28000));
+        }
+        sources.push({id:f.id,name:f.name,page:n,visual:image,ocr:!image&&!!f.ocr?.[n]});
       }
     }
-    const readable=selected.filter(n=>pages[n-1].trim()).slice(0,12);
-    const perPage=Math.floor(maxText/Math.max(1,readable.length));
-    for(const n of readable){
-      const s=pages[n-1];
-      parts.push('第 '+n+' 页：'+s.slice(0,perPage)+(s.length>perPage?'（节选）':''));
-      if(!sources.some(r=>r.id===f.id&&r.page===n))sources.push({id:f.id,name:f.name,page:n,visual:false});
-    }
-    sections.push(parts.join('\n'));
+    if(selected.some(asImage))await withPdf(Buffer.from(f.data,'base64'),collect);
+    else await collect();
   }
-  if(!sources.length)throw Error('没有读到对应的 PDF 页面，请确认页码后再试。');
-  return {sources,text:sections.join('\n')+'\n以上仅为本次提供的 PDF 页图和文字。结合图表、公式与文字回答，在正文注明依据的文件名和第几页；未提供的内容不要猜测。'};
+  if(!sources.length&&files.some(f=>f.ext==='pdf')&&pageRequest(question))
+    throw Error('没有读到对应的 PDF 页面，请确认页码或章节后再试。');
+  return {sources,batches,text:batches.map(b=>b.text).join('\n')};
 }

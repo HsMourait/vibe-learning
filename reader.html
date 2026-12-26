@@ -175,6 +175,7 @@ window.vlPDF=(()=>{
     if(!el||el.disabled||!file||!doc)return;
     if(document.getElementById('pending')){status.textContent='请等待当前回答完成。';return}
     const k=keys.get(el),id=file.id;
+    if(window.vlFiles.disabled(id)){status.textContent='该资料已停用，请先在资料库更改读取模式。';return}
     if(!window.vlFiles.available(k,id)){
       if(!cache.has(id)){status.textContent='请从当前输入框重新添加资料。';return}
       if(!confirm('这份临时 PDF 已使用过。要再附加到本次提问吗？'))return;

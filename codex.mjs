@@ -24,7 +24,7 @@ export function startCodex({prompt,cwd,tools,options,images=[],onDelta=()=>{},on
   const args = ['exec','--json','--ephemeral','--ignore-user-config','--skip-git-repo-check',
     '--sandbox','read-only','--disable','shell_tool','--disable','apps','--disable','plugins',
     '--disable','multi_agent','-c','approval_policy="never"',...argsFor(options,tools),...images.flatMap(p=>['--image',p]),'-'];
-  let child;
+  let child,usage;
   try { child = spawn(codexPath(),args,{cwd,windowsHide:true,stdio:'pipe'}); }
   catch(e) { return {done:Promise.resolve({error:'no_cli',message:e.message}),kill(){}}; }
   let resolve, finished=false, text='', failure='', diagnostic='';
@@ -52,7 +52,7 @@ export function startCodex({prompt,cwd,tools,options,images=[],onDelta=()=>{},on
     if (e.type==='item.started' && e.item?.type==='web_search') onStatus('正在查找资料…');
     if (e.type==='item.completed' && e.item?.type==='agent_message' && e.item.phase!=='commentary') text=e.item.text || '';
     if (e.type==='turn.failed' || e.type==='error') failure=e.error?.message || e.message || 'Codex 请求失败';
-    if (e.type==='turn.completed') failure='';
+    if (e.type==='turn.completed') { failure=''; usage=e.usage; }
   });
   child.on('close',code=>{
     if (finished) return;
@@ -62,7 +62,7 @@ export function startCodex({prompt,cwd,tools,options,images=[],onDelta=()=>{},on
       return;
     }
     onDelta(text);
-    finish({text,model:options.model || 'Codex 默认'});
+    finish({text,usage,model:options.model || 'Codex 默认'});
   });
   child.stdin.end('你是中文学习页面的导师。严格遵守题目中的输出格式，只输出所需 JSON，不要代码围栏。不能执行命令、读写本地文件或虚构资料。图形直接写入回答。\n\n'+prompt);
   return {done,kill:()=>stop('cancelled')};

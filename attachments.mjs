@@ -1,4 +1,4 @@
-import {indexPdf,pagesOf,pdfContext} from './pdf.mjs';
+import {indexPdf,pagesOf,pdfContext,scanPdf,sparsePages,pageRequest,wholeDocument,searchTerms} from './pdf.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -56,7 +56,7 @@ async function extract(buffer,ext){
 }
 function meta(f){
   const {name,id,size,image,text}=f;
-  return {name,id,size,image,chars:text.length,...(f.ext==='pdf'?{pages:pagesOf(f).length}:{})};
+  return {name,id,size,image,mode:f.mode||'auto',chars:text.length,...(f.ext==='pdf'?{pages:pagesOf(f).length}:{})};
 }
 export function readPdf(dir,id){
   if(!valid(id))return null;
@@ -87,6 +87,7 @@ export async function stage(input){
     if(text.length>3000000) throw Error('文字超过 300 万字，请分段上传。');
   }
   const item={id:randomUUID(),name,ext,image,data,text,pdfIndex:ext==='pdf'?1:undefined,size:buffer.length,at:Date.now()};
+  if(ext==='pdf')item.ocr=await scanPdf(buffer,pagesOf(item));
   if([...staged.values(),item].reduce((n,f)=>n+f.size+f.text.length*2,0)>96*MB) throw Error('临时附件空间已满，请移除部分文件。');
   staged.set(item.id,item);
   return meta(item);
@@ -94,17 +95,88 @@ export async function stage(input){
 export function discard(id){staged.delete(id)}
 const folder=dir=>path.join(dir,'library');
 const valid=id=>typeof id==='string'&&/^[a-f0-9-]{36}$/.test(id);
+const modePath=(dir,id)=>path.join(folder(dir),id+'.mode');
+const cachePath=(dir,id)=>path.join(folder(dir),id+'.ocr');
+export function setMode(dir,id,mode){
+  if(!valid(id)||!['auto','manual','off'].includes(mode)||!fs.existsSync(path.join(folder(dir),id+'.json')))return false;
+  fs.writeFileSync(modePath(dir,id),mode);
+  return true;
+}
+const cachedRecords=new Map();
+function record(dir,n){
+  const file=path.join(folder(dir),n);
+  const rev=fs.statSync(file).mtimeMs;
+  let entry=cachedRecords.get(file);
+  if(!entry||entry.rev!==rev){
+    entry={rev,f:JSON.parse(fs.readFileSync(file,'utf8'))};
+    if(cachedRecords.size>=16)cachedRecords.delete(cachedRecords.keys().next().value);
+    cachedRecords.set(file,entry);
+  }
+  const f=entry.f;
+  const mode=fs.existsSync(modePath(dir,f.id))?fs.readFileSync(modePath(dir,f.id),'utf8'):'auto';
+  return {...f,mode};
+}
+function chooseFiles(files,refs,q,focus){
+  const enabled=files.filter(f=>f.mode!=='off');
+  const named=files.filter(f=>q.includes(f.name));
+  if(named.length){
+    if(named.some(f=>f.mode==='off'))throw Error('点名的资料已停用，请先在资料库修改读取模式。');
+    return named;
+  }
+  const direct=enabled.filter(f=>refs.some(r=>r.id===f.id));
+  const compare=/对比|比较|分别|所有文件|全部资料|compare/i.test(q);
+  if(direct.length&&!compare)return direct;
+  const page=pageRequest(q),whole=wholeDocument(q);
+  const request=page||whole||/附件|课件|讲义|试卷|教材|原文|课本|文档|文件|资料|图片|图中|这张图|pdf/i.test(q);
+  const meta=/每次.{0,6}读|保留.{0,8}文件|删除文件|移除文件|上传|如何使用资料库|资料库.{0,8}(?:缓存|上下文|token|保留|使用|读取)|缓存机制.{0,4}资料库/i.test(q)||
+    (!request&&/^(?:你好|再见|嗯|明白|收到|谢谢|继续|下一题|好的|不懂|对了|没错)[。！!？?~…]*$/.test(q.trim()));
+  if(!direct.length&&!page&&!whole&&(meta||/^(?:[\s\d.+*/=()%-]+|[a-d]|继续|下一题|好的?|明白了|懂了|我会了|跳过|谢谢)[。！!？?]*$/i.test(q.trim())||/讲过了|学过了|掌握了|已经.{0,4}讲过/.test(q)))return [];
+  const auto=enabled.filter(f=>f.mode==='auto'||!f.mode);
+  const open=auto.find(f=>f.id===focus?.id);
+  if(open&&!compare&&(request||/这里|这段|这道|这个图/.test(q)))return [{...open,requested:true}];
+  const terms=searchTerms(q);
+  return enabled.filter(f=>{
+    if(direct.includes(f))return true;
+    if(f.mode&&f.mode!=='auto')return false;
+    if(page)return f.ext==='pdf';
+    if(f.image)return /图片|截图|照片|这张图|图中|附件|所有文件|全部资料/.test(q);
+    if(whole||compare||/附件|文件|文档/.test(q)||(request&&!terms.length))return true;
+    if(f.ext==='pdf')return !!terms.length;
+    return terms.some(t=>(f.name+' '+f.text).toLowerCase().includes(t));
+  }).map(f=>({...f,requested:request||compare}));
+}
+const indexing=new Map();
+async function ensureIndex(dir,f,signal){
+  if(f.ocr||!sparsePages(pagesOf(f)).length)return;
+  const dest=cachePath(dir,f.id);
+  if(fs.existsSync(dest)){
+    try{f.ocr=JSON.parse(fs.readFileSync(dest,'utf8'));return}catch{}
+  }
+  if(!indexing.has(dest)){
+    const job=scanPdf(Buffer.from(f.data,'base64'),pagesOf(f)).then(ocr=>{
+      if(fs.existsSync(path.join(folder(dir),f.id+'.json'))){
+        fs.writeFileSync(dest+'.tmp',JSON.stringify(ocr));fs.renameSync(dest+'.tmp',dest);
+      }
+      return ocr;
+    }).finally(()=>indexing.delete(dest));
+    indexing.set(dest,job);
+  }
+  f.ocr=await indexing.get(dest);
+  signal?.throwIfAborted();
+}
 function records(dir){
   if(!fs.existsSync(folder(dir))) return [];
   return fs.readdirSync(folder(dir)).filter(n=>n.endsWith('.json')&&valid(n.slice(0,-5)))
-    .map(n=>JSON.parse(fs.readFileSync(path.join(folder(dir),n),'utf8')));
+    .map(n=>record(dir,n));
 }
 export function library(dir){return records(dir).map(meta)}
 export function removeFile(dir,id){
   if(!valid(id)) return false;
   const f=path.join(folder(dir),id+'.json');
   if(!fs.existsSync(f)) return false;
-  fs.unlinkSync(f);return true;
+  fs.unlinkSync(f);cachedRecords.delete(f);
+  for(const p of [modePath(dir,id),cachePath(dir,id)])fs.rmSync(p,{force:true});
+  return true;
 }
 export function contextFor(files,query=''){
   const docs=files.filter(f=>!f.image);
@@ -124,7 +196,7 @@ export function contextFor(files,query=''){
     return title+'（仅节选，未提供全文）\n'+best.map(c=>c.s).join('\n…\n');
   }).join('\n');
 }
-export function resolveFiles(dir,refs=[],query='',storeOnly=false){
+export function resolveFiles(dir,refs=[],query='',storeOnly=false,selection){
   if(!Array.isArray(refs)||refs.length>8) throw Error('每次最多上传 8 个文件。');
   const saved=records(dir);
   const all=new Map(saved.map(f=>[f.id,f]));
@@ -136,7 +208,7 @@ export function resolveFiles(dir,refs=[],query='',storeOnly=false){
     all.set(f.id,f);
     if(ref.keep===true && !saved.some(s=>s.id===f.id)) keep.push(f);
   }
-  const files=[...all.values()];
+  let files=[...all.values()];
   if(files.length>16||files.reduce((s,f)=>s+f.size,0)>48*MB||files.filter(f=>f.image).length>6)
     throw Error('资料库与本次附件合计最多 16 个文件、48 MB、6 张图，请先移除部分资料。');
   for(const f of keep){
@@ -148,6 +220,7 @@ export function resolveFiles(dir,refs=[],query='',storeOnly=false){
   }
   for(const f of files) if(staged.has(f.id)) f.project=dir;
   if(storeOnly) return;
+  if(selection)files=chooseFiles(files,refs,query,selection.focus);
   const paths=[];
   let tmp;
   function clean(){
@@ -164,16 +237,23 @@ export function resolveFiles(dir,refs=[],query='',storeOnly=false){
   try{
     for(const f of files.filter(f=>f.image))addImage(Buffer.from(f.data,'base64'),f.ext);
     return {files,addImage,images:paths,text:contextFor(files,query),finish(success){
-      if(success) for(const f of files) staged.delete(f.id);
+      if(success) for(const ref of refs) staged.delete(ref.id);
       clean();
     }};
   } catch(e){clean();throw e}
 }
 
 export async function resolveQuestion(dir,refs,query,focus,signal){
-  const batch=resolveFiles(dir,refs,query);
+  const batch=resolveFiles(dir,refs,query,false,{focus});
   try {
-    const pdf=await pdfContext(batch.files,query,focus,batch.addImage,signal,refs?.map(x=>x.id));
-    return {images:batch.images,text:[batch.text,pdf.text].filter(Boolean).join('\n'),sources:pdf.sources,finish:batch.finish};
+    for(const f of batch.files)if(f.ext==='pdf'&&(!pageRequest(query)||/章/.test(query)))await ensureIndex(dir,f,signal);
+    const target=batch.files.find(f=>f.id===focus?.id);
+    const active=target&&(!wholeDocument(query)&&/这页|当前页|本页|这里|这段|这道|这个图/.test(query))?focus:null;
+    const pdf=await pdfContext(batch.files,query,active,batch.addImage,signal,refs?.map(x=>x.id));
+    const other=batch.files.filter(f=>f.ext!=='pdf').map(f=>f.name);
+    const batches=pdf.batches||[];
+    const images=batch.images.slice(0,batch.files.filter(f=>f.image).length);
+    for(const b of batches)b.images=b.images.map(i=>batch.images[i-1]);
+    return {other,batches,baseText:batch.text,baseImages:images,images:batch.images,text:[batch.text,pdf.text].filter(Boolean).join('\n'),sources:pdf.sources,finish:batch.finish};
   }catch(e){batch.finish(false);throw e}
 }
