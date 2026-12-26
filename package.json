@@ -1,12 +1,17 @@
 {
   "name": "vibe-learning",
   "version": "1.0.0",
-  "description": "Vibe Learning：问一句，AI 边讲边画一张图讲给你听。支持 Windows 和 Mac，使用本机 Claude Code。",
+  "description": "Vibe Learning 的个人使用记录与修改，Windows 默认使用 Codex CLI。",
   "type": "module",
   "private": true,
   "license": "MIT",
-  "repository": { "type": "git", "url": "https://github.com/Tasihi89/vibe-learning.git" },
-  "bin": { "vibe-learning": "serve.mjs" },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HsMourait/vibe-learning.git"
+  },
+  "bin": {
+    "vibe-learning": "serve.mjs"
+  },
   "scripts": {
     "start": "node serve.mjs",
     "stop": "node serve.mjs stop",
@@ -14,5 +19,12 @@
     "check": "node check.mjs",
     "test": "node --test test/*.test.mjs"
   },
-  "engines": { "node": ">=18" }
+  "engines": {
+    "node": ">=18"
+  },
+  "dependencies": {
+    "@xmldom/xmldom": "^0.9.12",
+    "fflate": "^0.8.4",
+    "pdf-parse": "^2.4.5"
+  }
 }

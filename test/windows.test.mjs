@@ -53,7 +53,7 @@ test('Windows: 安装、中文空格路径、后台启停、流式问答和持�
   await new Promise(r => probe.listen(0, '127.0.0.1', r));
   const port = probe.address().port;
   await new Promise(r => probe.close(r));
-  const env = { ...process.env, VIBE_LEARNING_HOME: data, VIBE_LEARNING_PORT: String(port), VIBE_LEARNING_NO_OPEN: '1', VIBE_LEARNING_CLAUDE: shim, VIBE_LEARNING_APP_DIR: path.join(temp, 'launcher'), VIBE_LEARNING_DESKTOP: '' };
+  const env = { ...process.env, VIBE_LEARNING_BACKEND: "claude", VIBE_LEARNING_HOME: data, VIBE_LEARNING_PORT: String(port), VIBE_LEARNING_NO_OPEN: '1', VIBE_LEARNING_CLAUDE: shim, VIBE_LEARNING_APP_DIR: path.join(temp, 'launcher'), VIBE_LEARNING_DESKTOP: '' };
   const command = (...args) => execFileSync(process.execPath, args, { cwd: here, env, windowsHide: true, encoding: 'utf8', timeout: 25000 });
   const base = 'http://127.0.0.1:' + port;
   const headers = { Origin: base, 'Content-Type': 'application/json' };

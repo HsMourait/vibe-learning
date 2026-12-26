@@ -1,3 +1,4 @@
+import { useCodex, codexPath } from '../codex.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -7,11 +8,17 @@ import { claudeSync } from '../platform.mjs';
 
 const here = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 export function setupWindows() {
-  claudeSync(['--version'], { stdio: 'pipe', timeout: 20000 });
-  try {
-    const status = JSON.parse(claudeSync(['auth', 'status'], { encoding: 'utf8', timeout: 20000 }));
-    if (status.loggedIn === false) console.warn('Claude Code 尚未登录，请先在终端运行 claude auth login。');
-  } catch { console.warn('未确认登录状态；提问前请确认 Claude Code 可用。'); }
+  if (useCodex) {
+    const cli = codexPath();
+    execFileSync(cli, ['--version'], {windowsHide:true,timeout:20000});
+    execFileSync(cli, ['login','status'], {windowsHide:true,timeout:20000});
+  } else {
+    claudeSync(['--version'], { stdio: 'pipe', timeout: 20000 });
+    try {
+      const status = JSON.parse(claudeSync(['auth', 'status'], { encoding: 'utf8', timeout: 20000 }));
+      if (status.loggedIn === false) console.warn('Claude Code 尚未登录，请先在终端运行 claude auth login。');
+    } catch { console.warn('未确认登录状态；提问前请确认 Claude Code 可用。'); }
+  }
   const data = process.env.VIBE_LEARNING_HOME || path.join(os.homedir(), '.vibe-learning');
   const appDir = process.env.VIBE_LEARNING_APP_DIR || here;
   fs.mkdirSync(data, { recursive: true });
@@ -19,7 +26,7 @@ export function setupWindows() {
   const launcher = path.join(appDir, 'Start Vibe Learning.ps1');
   const ps = s => "'" + s.replaceAll("'", "''") + "'";
   const lines = ["$ErrorActionPreference = 'Stop'"];
-  for (const key of ['VIBE_LEARNING_HOME', 'VIBE_LEARNING_PORT', 'VIBE_LEARNING_CLAUDE', 'VIBE_LEARNING_EFFORT', 'CLAUDE_CODE_GIT_BASH_PATH']) {
+  for (const key of ['VIBE_LEARNING_BACKEND', 'VIBE_LEARNING_CODEX', 'VIBE_LEARNING_HOME', 'VIBE_LEARNING_PORT', 'VIBE_LEARNING_CLAUDE', 'VIBE_LEARNING_EFFORT', 'CLAUDE_CODE_GIT_BASH_PATH']) {
     if (process.env[key]) lines.push(`$env:${key} = ${ps(process.env[key])}`);
   }
   lines.push(`Start-Process -FilePath ${ps(process.execPath)} -ArgumentList ${ps('"' + path.join(here, 'serve.mjs') + '"')} -WorkingDirectory ${ps(here)} -WindowStyle Hidden`);
@@ -35,5 +42,5 @@ export function setupWindows() {
     execFileSync('powershell.exe', ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(script, 'utf16le').toString('base64')], { windowsHide: true });
   }
   if (!process.env.VIBE_LEARNING_NO_OPEN) execFileSync(process.execPath, [path.join(here, 'serve.mjs')], { windowsHide: true, stdio: 'inherit' });
-  console.log(`Vibe Learning Windows 启动入口已生成：${launcher}\n双击项目里的 Vibe Learning 快捷方式即可打开。\n学习记录：${data}\n默认请求 Opus 档位，沿用本机 Claude Code 的模型映射和计费配置。`);
+  console.log(`Vibe Learning Windows 启动入口已生成：${launcher}\n双击项目里的 Vibe Learning 快捷方式即可打开。\n学习记录：${data}\n后端为 ${useCodex ? 'Codex CLI' : 'Claude Code'}，使用本机登录额度。`);
 }

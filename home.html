@@ -124,6 +124,7 @@ h1 { margin: 0 0 22px; text-align: center; font: 600 30px/1.3 var(--f-display); 
 </main>
 <script src="/_vendor/purify.min.js"></script>
 <script type="application/json" id="home-data">__HOME_JSON__</script>
+<!--codex-controls-->
 <script>
 (() => {
   'use strict';
@@ -292,14 +293,25 @@ h1 { margin: 0 0 22px; text-align: center; font: 600 30px/1.3 var(--f-display); 
   async function start() {
     const text = q.value.trim();
     if (!text || busy) return;
+    const items=window.vlFiles?.ready('home');
+    if(items===false) return;
+    if(items?.length){
+      try {sessionStorage.setItem('vl-test','1');sessionStorage.removeItem('vl-test')}
+      catch {say('请允许浏览器使用会话存储，以便将附件带到学习页。');return}
+    }
     busy = true;
     $('go').disabled = true;
     say('');
     try {
-      const r = await fetch('/api/new', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q: text }) });
+      const r = await fetch('/api/new', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ q: text, options:window.vlOptions?.current('home') }) });
       const j = await r.json();
+      if (j.error==='invalid_options') { say('模型或推理档位已不可用，请刷新后重新选择。'); busy=false; $('go').disabled=false; return; }
       if (!r.ok || !j.slug) throw new Error(j.error || 'new');
-      location.href = '/' + encodeURIComponent(j.slug) + '/?ask=' + encodeURIComponent(text);
+      if(items?.length) sessionStorage.setItem('vl-files:'+j.slug,JSON.stringify(items));
+      window.vlFiles?.take('home');
+      window.vlOptions?.take('home');
+      location.href = '/' + encodeURIComponent(j.slug) + '/?ask=' + encodeURIComponent(text) +
+        (j.options ? '&options='+encodeURIComponent(JSON.stringify(j.options)) : '');
     } catch {
       say(location.protocol === 'file:' ? '没连上本机服务。' : '没开成，再试一次。');
       busy = false;

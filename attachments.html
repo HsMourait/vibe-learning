@@ -1,0 +1,165 @@
+<style>
+.vl-controls .vl-add,.vl-controls .vl-library{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:30px}
+.vl-controls .vl-add{width:30px;border-radius:50%;background:var(--accent-soft);color:var(--accent);font-size:21px;line-height:1;padding:0}
+.vl-controls .vl-library{font-size:12px;color:var(--accent)}
+.vl-enabled textarea{grid-row:1}
+.vl-tray{grid-column:1/-1;grid-row:3;display:grid;gap:5px;max-height:155px;overflow:auto;padding:5px 4px 5px 0;min-width:0}
+.vl-tray:empty,.card:not(.on) .vl-tray{display:none}
+.vl-file{display:flex;align-items:center;gap:6px;background:var(--paper);border:1px solid var(--rule);padding:6px 8px;border-radius:10px;font-size:12px;min-width:0;color:var(--ink-2)}
+.vl-file strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-weight:500;color:var(--ink)}
+.vl-file button,#vl-shelf button{cursor:pointer;color:var(--ink-2);border:0;background:none;padding:4px;font-size:12px;border-radius:6px}
+.vl-file .keep{color:var(--accent);background:var(--accent-soft)}
+.vl-file .vl-remove{font-size:18px;line-height:1}
+.vl-file button:hover,#vl-shelf button:hover{color:var(--accent);text-decoration:underline}
+.vl-file.error,.vl-file.error strong{color:#c44137}
+.vl-tray small,#vl-shelf p{color:var(--ink-2);font-size:12px;line-height:1.6}
+.vl-drop{outline:2px dashed var(--accent);outline-offset:3px}
+#vl-shelf{width:min(450px,92vw);max-height:84dvh;overflow:auto;margin:auto;border-radius:18px;background:var(--sheet);color:var(--ink);border:1px solid var(--rule);padding:22px;font:14px var(--f-body,sans-serif)}
+#vl-shelf::backdrop{background:#11182755;backdrop-filter:blur(3px)}
+#vl-shelf header{display:flex;align-items:center;justify-content:space-between;font-size:18px}
+#vl-shelf p{margin:12px 0}
+#vl-shelf-list{display:grid;gap:7px}
+#vl-shelf #vl-store{background:var(--accent);color:white;padding:9px 14px;font-size:14px;margin-top:16px}
+#vl-shelf output{display:block;margin-top:8px;color:var(--ink-2)}
+@media(max-width:600px){.vl-controls .vl-library{padding:4px}.vl-tray{max-height:130px}.vl-file{gap:3px}}
+</style>
+<dialog id="vl-shelf" aria-label="项目资料库">
+<header><strong>项目资料库</strong><button type="button" id="vl-close">关闭</button></header>
+<p>本项目每次提问都会将这些图片和文档内容发给 Codex。长文档按问题选取片段。移除后不再引用原文件，已有问答仍保留。</p>
+<div id="vl-shelf-list"></div>
+<button type="button" id="vl-store">＋ 添加资料</button>
+<output role="status"></output>
+</dialog>
+<script>
+window.vlFiles=(()=>{
+  const pending=new Map(), keys=new WeakMap();
+  const shelf=document.getElementById('vl-shelf'), list=document.getElementById('vl-shelf-list');
+  const output=shelf.querySelector('output'), store=document.getElementById('vl-store');
+  const home=!!document.getElementById('new');
+  const hint='支持 PDF、DOCX、XLSX、PPTX、图片、文本和代码。单个文件 ≤ 12 MB，可拖放或粘贴截图。';
+  let library=[];
+  const element=(tag,text,cls='')=>{const el=document.createElement(tag);el.textContent=text;el.className=cls;return el};
+  function button(text,title,fn,cls=''){
+    const b=element('button',text,cls);b.type='button';b.title=title;
+    b.setAttribute('aria-label',title);b.onclick=e=>{e.stopPropagation();fn()};return b;
+  }
+  async function request(url,method='GET',data){
+    const r=await fetch(url,{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(data)});
+    const j=await r.json();
+    if(!r.ok)throw Error(j.error||'请求失败');
+    return j;
+  }
+  function choose(fn){
+    const pick=document.createElement('input');
+    pick.type='file';pick.multiple=true;
+    pick.onchange=()=>fn([...pick.files]);pick.click();
+  }
+  function base64(file){
+    return new Promise((resolve,reject)=>{
+      const reader=new FileReader();
+      reader.onerror=()=>reject(Error('读取失败'));
+      reader.onload=()=>resolve(reader.result.split(',')[1]);
+      reader.readAsDataURL(file);
+    });
+  }
+  async function upload(file){
+    if(file.size>12*1024*1024)throw Error('单个文件最多 12 MB');
+    return request('/api/attachment','POST',{name:file.name,data:await base64(file)});
+  }
+  function discard(id){if(id)request('/api/attachment?id='+id,'DELETE').catch(()=>{})}
+  function draw(only){
+    for(const tray of only?[only]:document.querySelectorAll('.vl-tray')){
+      const key=keys.get(tray),items=pending.get(key)||[];
+      tray.replaceChildren();
+      for(const item of items){
+        const row=element('div','','vl-file'+(item.error?' error':''));
+        const name=element('strong',item.name);
+        name.title=item.name;row.append(name);
+        if(item.error)row.append(element('span',item.error));
+        else if(!item.id)row.append(element('span','正在解析…'));
+        else row.append(button(item.keep?'加入资料库 ✓':'仅本次 ▾',item.keep?'改为仅本次':'加入项目资料库',()=>{item.keep=!item.keep;draw()},item.keep?'keep':''));
+        row.append(button('×','移除 '+item.name,()=>{
+          items.splice(items.indexOf(item),1);discard(item.id);draw();
+        },'vl-remove'));
+        tray.append(row);
+      }
+      if(items.length)tray.append(element('small','发送时提交给 Codex。点「仅本次」可改为存入项目资料库。'));
+    }
+  }
+  async function add(key,files){
+    const items=pending.get(key)||[];
+    if(items.length+files.length>8){alert('一次最多添加 8 个文件。');return}
+    pending.set(key,items);
+    const group=files.map(f=>({name:f.name,keep:false}));
+    items.push(...group);draw();
+    for(const [i,file] of files.entries()){
+      const item=group[i];
+      if(!items.includes(item))continue;
+      try{Object.assign(item,await upload(file));if(!items.includes(item))discard(item.id)}
+      catch(e){item.error=e.message}
+      draw();
+    }
+  }
+  function drawLibrary(){
+    document.querySelectorAll('.vl-library').forEach(b=>b.textContent='资料库'+(library.length?' · '+library.length:''));
+    list.replaceChildren();
+    if(!library.length)list.append(element('p','这里还没有资料。'));
+    for(const f of library){
+      const row=element('div','','vl-file');
+      const title=element('strong',f.name);title.title=f.name;
+      row.append(title,element('span',f.image?'图片':f.chars+' 字'),button('移除','移除 '+f.name,async()=>{
+        if(!confirm('从当前项目资料库移除「'+f.name+'」？'))return;
+        try{await request('api/library?id='+f.id,'DELETE');await sync()}catch{output.textContent='移除失败，请重试。'}
+      }));
+      list.append(row);
+    }
+  }
+  async function sync(){
+    if(home)return;
+    try{library=await request('api/library');drawLibrary()}
+    catch{output.textContent='暂时无法读取资料库。'}
+  }
+  store.onclick=()=>choose(async files=>{
+    if(files.length>8){output.textContent='一次最多 8 个文件。';return}
+    store.disabled=true;output.textContent='正在读取…';
+    const items=[];
+    try{
+      for(const f of files)items.push(await upload(f));
+      library=await request('api/library','POST',{items});
+      drawLibrary();output.textContent='已添加到当前项目。';
+    }catch(e){items.forEach(f=>discard(f.id));output.textContent=e.message}
+    finally{store.disabled=false}
+  });
+  document.getElementById('vl-close').onclick=()=>shelf.close();
+  function mount(el,key,bar,card){
+    const box=el.parentElement;
+    keys.set(box,key);
+    let tray=box.querySelector('.vl-tray');
+    if(!tray){
+      tray=element('div','','vl-tray');tray.setAttribute('aria-live','polite');
+      tray.onclick=e=>e.stopPropagation();box.append(tray);
+      box.addEventListener('dragover',e=>{e.preventDefault();box.classList.add('vl-drop')});
+      box.addEventListener('dragleave',()=>box.classList.remove('vl-drop'));
+      box.addEventListener('drop',e=>{e.preventDefault();box.classList.remove('vl-drop');add(keys.get(box),[...e.dataTransfer.files])});
+      el.addEventListener('paste',e=>{
+        if(e.clipboardData.files.length){e.preventDefault();add(keys.get(box),[...e.clipboardData.files])}
+      });
+    }
+    keys.set(tray,key);
+    const plus=button('＋','添加附件',()=>choose(files=>add(key,files)),'vl-add');
+    plus.title=hint;bar.prepend(plus);
+    if(!home&&!card)bar.append(button('资料库'+(library.length?' · '+library.length:''),'项目资料库',()=>{output.textContent='';drawLibrary();shelf.showModal();sync()},'vl-library'));
+    draw(tray);
+  }
+  sync();
+  return {mount,sync,
+    ready(key){
+      const items=pending.get(key)||[];
+      if(items.some(f=>!f.id)){alert('请等待附件解析完成，或移除无法读取的文件。');return false}
+      return items.slice();
+    },
+    take(key){pending.delete(key);draw()},
+    restore(key,items){pending.set(key,[...items,...pending.get(key)||[]]);draw()}
+  };
+})();
+</script>

@@ -1,5 +1,6 @@
 // 学习页的生成和检查。服务每次打开一个学习项目，都用这里现场把 topic.json 和回答格式（answer-spec.md）
 // 填进 template.html；改了模板，所有项目下次打开就是新的。build.mjs、check.mjs 也用这里。
+import { useCodex } from './codex.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -18,9 +19,14 @@ export const escapeHtml = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&a
 export function renderTopic(dir) {
   const topic = readJson(path.join(dir, 'topic.json'));
   if (!topic) return null;
-  const spec = fs.readFileSync(path.join(HERE, 'answer-spec.md'), 'utf8');
+  let spec = fs.readFileSync(path.join(HERE, 'answer-spec.md'), 'utf8');
+  if (useCodex) spec = spec.replace(/^.*用 Write 写到 files\/.*$/m, '- 需要整理或保存资料时，直接用文字块给出可复制的内容，不要输出 saved 或声称已写文件。');
   const template = fs.readFileSync(path.join(HERE, 'template.html'), 'utf8');
   return '<!DOCTYPE html>\n<html lang="zh-CN">\n' + template
+    .replaceAll('__AI_NAME__', useCodex ? 'Codex' : 'Claude')
+    .replaceAll('__AI_CLI__', useCodex ? 'Codex CLI' : 'Claude Code')
+    .replaceAll('__AI_LOGIN__', useCodex ? 'codex login' : 'claude auth login')
+    .replaceAll('__AI_CMD__', useCodex ? 'codex' : 'claude')
     .replace('__TITLE__', () => escapeHtml(topic.title || 'Vibe Learning'))
     .replace('__TOPIC_JSON__', () => embed(topic))
     .replace('__SPEC_JSON__', () => embed(spec)) + '\n</html>\n';
@@ -29,7 +35,7 @@ export function renderTopic(dir) {
 // 页面代码最后改动的时间：模板或回答格式改了，开着的页面就刷新
 export function codeRev() {
   const m = (f) => { try { return fs.statSync(path.join(HERE, f)).mtimeMs; } catch { return 0; } };
-  return Math.max(m('template.html'), m('answer-spec.md'), m('home.html'));
+  return Math.max(m('template.html'), m('answer-spec.md'), m('home.html'), m('options.html'),m('attachments.html'));
 }
 
 // 首页用：每个学习项目的标题、问了几个问题、最后问的是什么、什么时候
