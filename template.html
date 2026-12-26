@@ -1094,6 +1094,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const key=(p.card?'card:':'main:')+(t||'');
     const attachments=opt.attachments || window.vlFiles?.ready(key);
     if(attachments===false) return;
+    const pdfFocus=window.vlPDF?.focus(key,attachments);
     window.vlFiles?.take(key);
     const options=opt.options || window.vlOptions?.take(key);
     S.pending = p;
@@ -1104,8 +1105,9 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     renderComposer();
     const tick = setInterval(renderPendingStatus, 1000);
     try {
+      await window.vlPDF?.remember(attachments);
       const r = await S.sample([{ role: 'user', content: buildPrompt(question, t, p.card, p.near) }], {
-        signal: p.ctl.signal, options, attachments, query:question,
+        signal: p.ctl.signal, options, attachments, query:question, pdfFocus,
         onText: ({ text }) => {
           p.text = text;
           p.status = ''; // 查完资料开始写了
@@ -1117,6 +1119,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
           if (reset) { p.text = ''; renderPending(); } else renderPendingStatus();
         },
       });
+      p.pdfSources=r.pdfSources;
       const objs = parseObjects(r.text);
       await settle(p, toBlocks(objs, objs.length ? '' : r.text));
     } catch (e) {
@@ -1141,7 +1144,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   }
   async function settle(p, blocks, interrupted) {
     S.pending = null;
-    const qa = { id: newId(), at: now(), q: p.q, thread: p.t || undefined, near: p.near || undefined, anchor: p.anchor || undefined, retell: p.retell || undefined, blocks, interrupted: interrupted || undefined };
+    const qa = { id: newId(), at: now(), q: p.q, pdfSources:p.pdfSources?.length?p.pdfSources:undefined, thread: p.t || undefined, near: p.near || undefined, anchor: p.anchor || undefined, retell: p.retell || undefined, blocks, interrupted: interrupted || undefined };
     for (const k of Object.keys(S.stepAt)) if (k.startsWith('pending:')) { S.stepAt[qa.id + ':' + k.slice(8)] = S.stepAt[k]; delete S.stepAt[k]; }
     S.qas.push(qa);
     if (S.draft && S.draft.t === p.t) S.draft = null;
@@ -1171,6 +1174,11 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   // class 后面跟什么都认（layer、says……）：以前只认 layer，话画在图里的一步步的图一重画（比如点「问 __AI_NAME__」）就跳回第一页
   const keySteps = (h, key) => h.replace(/<div class="st(?: [^"]*)?">/, (m) => m.slice(0, -1) + ' data-key="' + esc(key) + '">');
   const keyedBlockHTML = (b, key) => (b && b.t === 'view' && b.kind === 'steps' ? keySteps(blockHTML(b, key), key) : blockHTML(b, key));
+  function pdfLinks(qa){
+    const pages=arr(qa.pdfSources).filter(x=>x&&/^[a-f0-9-]{36}$/.test(x.id)&&Number.isInteger(x.page));
+    if(!pages.length)return '';
+    return '<div class="pdf-sources">本次参考'+pages.map(x=>'<button type="button" data-pdf-id="'+x.id+'" data-pdf-page="'+x.page+'" data-pdf-name="'+esc(x.name)+'" title="'+(x.visual?'已读取页图':'已读取文字')+'">'+esc(x.name)+' · 第 '+x.page+' 页</button>').join('')+'</div>';
+  }
   function qaHTML(qa) {
     // 旧数据里「换个角度」加上的图，接在原回答后面
     const blocks = arr(qa.blocks).concat(...arr(qa.extra).map((ex) => arr(ex.blocks)));
@@ -1188,7 +1196,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     // 课程里：预先放好的笔记带 lesson；学习者在笔记某一块旁边问的（near），接在那一块后面，往里缩一点
     const cls = isLesson(qa) ? ' lesson' : !qa.thread && qa.near && COURSE() ? ' asked' : '';
     return '<article class="qa' + cls + '" id="qa-' + esc(qa.id) + '" data-qa="' + esc(qa.id) + '"><div class="q">' + esc(qa.q) + '</div>' +
-      '<div class="a">' + inner + (qa.interrupted ? '<p class="hint">回答中断了，上面是收到的部分。</p>' : '') + rt + '</div></article>';
+      '<div class="a">' + inner + (qa.interrupted ? '<p class="hint">回答中断了，上面是收到的部分。</p>' : '') + rt + '</div>' + pdfLinks(qa) + '</article>';
   }
   // 一页的问答。课程的开头那一页：这一集的标题，然后笔记一块一块排下来，分三段；
   // 学习者在某一块旁边问的（near），接在那一块后面；正在回答的也放在那里
@@ -1287,7 +1295,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const draft = S.draft && S.draft.t === n.t;
     const count = qs.length + (pend ? 1 : 0);
     // 卡片里的一步步的图也记着翻到哪一页，和整页里同一个回答用同一个记号
-    let body = qs.map((q) => '<div class="cq">' + esc(q.q) + '</div><div class="ca">' + arr(q.blocks).map((b, i) => keyedBlockHTML(b, q.id + ':' + i)).join('') + '</div>').join('');
+    let body = qs.map((q) => '<div class="cq">' + esc(q.q) + '</div><div class="ca">' + arr(q.blocks).map((b, i) => keyedBlockHTML(b, q.id + ':' + i)).join('') + '</div>'+pdfLinks(q)).join('');
     if (pend) body += '<div class="cq">' + esc(S.pending.q) + '</div><div class="ca" id="pending">' + pendingInner() + '</div>';
     const btns = (count > 1 ? '<span>' + count + ' 条问答</span>' : '<span></span>') +
       (draft && !pend ? '<button type="button" class="linkish" data-cancel>取消</button>' : qs.length ? '<span class="card-acts">' + cpickHTML(n.t, 'cpick') + delHTML(n.t) + '</span>' : '');
@@ -2276,7 +2284,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       let end = null;
       let r;
       try {
-        r = await fetch('api/ask', Object.assign(body('POST', { turns, options:opts.options,attachments:opts.attachments,query:opts.query }), { signal: opts.signal }));
+        r = await fetch('api/ask', Object.assign(body('POST', { turns, options:opts.options,attachments:opts.attachments,query:opts.query,pdfFocus:opts.pdfFocus }), { signal: opts.signal }));
       } catch { throw fail(aborted() ? 'cancelled' : 'service_down', { text }); }
       if(r.status===400){
         const problem=await r.json();
@@ -2310,7 +2318,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       } catch { throw fail(aborted() ? 'cancelled' : 'upstream_error', { text }); }
       if (!end) throw fail('upstream_error', { text });
       if (end.error) throw fail(end.error, { text: end.text || text, message: end.message });
-      return { text: end.text || text };
+      return { text: end.text || text,pdfSources:end.pdfSources };
     }
     return { db, sample, files };
   }

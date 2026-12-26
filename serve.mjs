@@ -12,7 +12,7 @@
 // readAnywhere 为 true 时，整台电脑都读得到）；只能往这个项目的 files/ 里写，不能运行命令。
 import { useCodex, startCodex } from './codex.mjs';
 import {preferences, valid} from './options.mjs';
-import {stage,discard,library,removeFile,resolveFiles} from './attachments.mjs';
+import {stage,discard,library,removeFile,resolveFiles,resolveQuestion,readPdf} from './attachments.mjs';
 import http from 'node:http';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -35,7 +35,7 @@ const APP = 'vibe-learning';
 // 旧版本的服务也认，好把它换掉
 const OLD_APPS = ['visual-learning'];
 // 服务自己的代码改过，打开时就重启服务
-const CODE = String(Math.max(...['serve.mjs', 'render.mjs', 'platform.mjs', 'codex.mjs', 'options.mjs', 'options.html','attachments.mjs','attachments.html'].map((f) => fs.statSync(path.join(HERE, f)).mtimeMs)));
+const CODE = String(Math.max(...['serve.mjs', 'render.mjs', 'platform.mjs', 'codex.mjs', 'options.mjs', 'options.html','attachments.mjs','attachments.html','pdf.mjs','reader.html'].map((f) => fs.statSync(path.join(HERE, f)).mtimeMs)));
 
 const COLS = ['qa'];
 const ID = /^[A-Za-z0-9_-]{1,80}$/;
@@ -148,6 +148,15 @@ async function handle(req, res) {
   if (url.pathname.startsWith('/_vendor/') && req.method === 'GET') return sendVendor(res, url.pathname.slice(9));
   const parts = url.pathname.split('/').filter(Boolean);
 
+  if(req.method==='GET' && parts[0]==='_pdfjs'){
+    const asset=parts.slice(1).join('/');
+    if(!/^(?:build\/pdf(?:\.worker)?\.min\.mjs|(?:cmaps|standard_fonts|wasm)\/[a-zA-Z0-9_.-]+\.(?:bcmap|pfb|ttf|wasm))$/.test(asset))return json(res,404,{});
+    const file=path.join(HERE,'node_modules','pdfjs-dist',asset);
+    if(!fs.existsSync(file))return json(res,404,{});
+    const type=asset.endsWith('.mjs')?'text/javascript':asset.endsWith('.wasm')?'application/wasm':'application/octet-stream';
+    res.writeHead(200,{'Content-Type':type,'Cache-Control':'private, max-age=3600'});
+    return fs.createReadStream(file).pipe(res);
+  }
   // 首页：学过的项目，和开新项目的输入框
   if (!parts.length) return html(res, homePage());
   // 一门课的页：这门课的每一集。项目名里没有下划线，不会撞上
@@ -158,6 +167,7 @@ async function handle(req, res) {
     return html(res, homePage(id));
   }
   if (parts[0] === 'api') {
+    if(useCodex && req.method==='GET' && parts[1]==='pdf')return sendPdf(res,null,url.searchParams.get('id'));
     if (useCodex && parts[1]==='attachment') {
       if (req.method==='DELETE') { discard(url.searchParams.get('id')); return json(res,200,{ok:true}); }
       if (req.method==='POST') {
@@ -201,6 +211,7 @@ async function handle(req, res) {
   const data = path.join(dir, 'data');
   const p = url.searchParams;
   switch (`${req.method} ${parts[2]}`) {
+    case 'GET pdf': return sendPdf(res,dir,p.get('id'));
     case 'GET library':
       return json(res,200,library(dir));
     case 'DELETE library':
@@ -510,7 +521,12 @@ async function ask(req, res, dir) {
   if (!options) return;
   let files;
   if(useCodex){
-    try {files=resolveFiles(dir,body.attachments,String(body.query||'').slice(0,2000))}
+    const ctrl=new AbortController();
+    res.once('close',()=>ctrl.abort());
+    try {
+      files=await resolveQuestion(dir,body.attachments,String(body.query||'').slice(0,2000),body.pdfFocus,ctrl.signal);
+      if(res.destroyed){files.finish(false);return}
+    }
     catch(e){return json(res,400,{error:'attachments',message:e.message})}
   }
   const useTools = body.tools !== false;
@@ -532,7 +548,7 @@ async function ask(req, res, dir) {
   const r = await run.done;
   try {files?.finish(!r.error)} catch {console.error('清理附件临时文件失败')}
   if (res.destroyed || res.writableEnded) return;
-  res.end(JSON.stringify(r.error ? { error: r.error, message: r.message, text: r.text } : { done: true, text: r.text, model: r.model }) + '\n');
+  res.end(JSON.stringify(r.error ? { error: r.error, message: r.message, text: r.text } : { done: true, text: r.text, model: r.model, pdfSources:files?.sources }) + '\n');
 }
 
 // ---------- 本机的 AI ----------
@@ -684,6 +700,13 @@ function readBody(req, res, limit=MAX_BODY) {
   });
 }
 
+function sendPdf(res,dir,id){
+  const bytes=readPdf(dir,id);
+  if(!bytes)return json(res,404,{error:'missing_pdf'});
+  res.writeHead(200,{'Content-Type':'application/pdf','Cache-Control':'no-store','Content-Disposition':'attachment','Cross-Origin-Resource-Policy':'same-origin','X-Content-Type-Options':'nosniff'});
+  res.end(bytes);
+}
+
 function json(res, code, v) {
   res.writeHead(code, { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
   res.end(JSON.stringify(v));
@@ -691,7 +714,7 @@ function json(res, code, v) {
 
 function html(res, body) {
   if (useCodex && body.includes('<!--codex-controls-->')) {
-    const controls=fs.readFileSync(path.join(HERE,'attachments.html'),'utf8')+fs.readFileSync(path.join(HERE,'options.html'),'utf8');
+    const controls=fs.readFileSync(path.join(HERE,'reader.html'),'utf8')+fs.readFileSync(path.join(HERE,'attachments.html'),'utf8')+fs.readFileSync(path.join(HERE,'options.html'),'utf8');
     body=body.replace('<!--codex-controls-->',()=>controls.replace('__PREFERENCES__',()=>embed(getOptions())));
   }
   res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });

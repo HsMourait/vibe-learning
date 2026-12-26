@@ -1,3 +1,4 @@
+import {indexPdf,pagesOf,pdfContext} from './pdf.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
 import os from 'node:os';
@@ -47,21 +48,26 @@ async function office(buffer,ext){
   }).join('\n');
 }
 async function extract(buffer,ext){
-  if(ext==='pdf'){
-    const {PDFParse}=await import('pdf-parse');
-    const parser=new PDFParse({data:new Uint8Array(buffer),isEvalSupported:false});
-    try {
-      const r=await parser.getText();
-      if(!r.pages.some(p=>p.text.trim())) return '';
-      return r.pages.map(p=>'第 '+p.num+' 页\n'+p.text).join('\n');
-    } finally {await parser.destroy()}
-  }
+
   if(['xlsx','pptx','docx'].includes(ext)) return office(buffer,ext);
   if(buffer.includes(0)) throw Error('binary');
   try { return new TextDecoder('utf-8',{fatal:true}).decode(buffer) }
   catch {return new TextDecoder('gb18030',{fatal:true}).decode(buffer)}
 }
-const meta=({name,id,size,image,text})=>({name,id,size,image,chars:text.length});
+function meta(f){
+  const {name,id,size,image,text}=f;
+  return {name,id,size,image,chars:text.length,...(f.ext==='pdf'?{pages:pagesOf(f).length}:{})};
+}
+export function readPdf(dir,id){
+  if(!valid(id))return null;
+  let f=staged.get(id);
+  if(f?.project&&dir!==f.project)f=null;
+  if(!f&&dir){
+    const p=path.join(folder(dir),id+'.json');
+    if(fs.existsSync(p))f=JSON.parse(fs.readFileSync(p,'utf8'));
+  }
+  return f?.ext==='pdf'?Buffer.from(f.data,'base64'):null;
+}
 export async function stage(input){
   const {name,data}=input||{};
   if(typeof name!=='string'||!name||name.length>200||/[\\/\x00-\x1f:]/.test(name)) throw Error('无效文件名');
@@ -76,11 +82,11 @@ export async function stage(input){
     const sig=buffer.subarray(0,12).toString('hex');
     if(!(ext==='png'?sig.startsWith('89504e470d0a1a0a'):ext==='webp'?/^52494646.{8}57454250$/.test(sig):sig.startsWith('ffd8ff'))) throw Error('图片格式不匹配');
   } else {
-    try{text=(await extract(buffer,ext)).trim()}catch{throw Error('无法解析文件，请检查格式、加密状态或文件大小。')}
-    if(!text) throw Error('未找到可读文字，扫描件请改传截图。');
+    try{text=ext==='pdf'?await indexPdf(buffer):(await extract(buffer,ext)).trim()}catch{throw Error('无法解析文件，请检查格式、加密状态或文件大小。')}
+    if(!text&&ext!=='pdf') throw Error('未找到可读文字。');
     if(text.length>3000000) throw Error('文字超过 300 万字，请分段上传。');
   }
-  const item={id:randomUUID(),name,ext,image,data,text,size:buffer.length,at:Date.now()};
+  const item={id:randomUUID(),name,ext,image,data,text,pdfIndex:ext==='pdf'?1:undefined,size:buffer.length,at:Date.now()};
   if([...staged.values(),item].reduce((n,f)=>n+f.size+f.text.length*2,0)>96*MB) throw Error('临时附件空间已满，请移除部分文件。');
   staged.set(item.id,item);
   return meta(item);
@@ -105,7 +111,7 @@ export function contextFor(files,query=''){
   const budget=Math.floor(42000/Math.max(1,docs.length));
   const terms=[...new Set(query.toLowerCase().match(/[a-z0-9_]+/g)||[])];
   for(const m of query.matchAll(/(?=([\u3400-\u9fff]{2}))/g)) if(!terms.includes(m[1])) terms.push(m[1]);
-  return files.map(f=>{
+  return files.filter(f=>f.ext!=='pdf').map(f=>{
     const title='【'+f.name+'】';
     if(f.image) return title+'见随附图片';
     if(f.text.length<=budget) return title+'\n'+f.text;
@@ -148,16 +154,26 @@ export function resolveFiles(dir,refs=[],query='',storeOnly=false){
     for(const p of paths) fs.rmSync(p,{force:true});
     if(tmp) fs.rmdirSync(tmp);
   }
+  function addImage(data,ext){
+    tmp??=fs.mkdtempSync(path.join(os.tmpdir(),'vl-image-'));
+    const p=path.join(tmp,randomUUID()+'.'+ext);
+    paths.push(p);
+    fs.writeFileSync(p,data);
+    return paths.length;
+  }
   try{
-    for(const f of files.filter(f=>f.image)){
-      tmp??=fs.mkdtempSync(path.join(os.tmpdir(),'vl-image-'));
-      const p=path.join(tmp,randomUUID()+'.'+f.ext);
-      paths.push(p);
-      fs.writeFileSync(p,Buffer.from(f.data,'base64'));
-    }
-    return {images:paths,text:contextFor(files,query),finish(success){
+    for(const f of files.filter(f=>f.image))addImage(Buffer.from(f.data,'base64'),f.ext);
+    return {files,addImage,images:paths,text:contextFor(files,query),finish(success){
       if(success) for(const f of files) staged.delete(f.id);
       clean();
     }};
   } catch(e){clean();throw e}
+}
+
+export async function resolveQuestion(dir,refs,query,focus,signal){
+  const batch=resolveFiles(dir,refs,query);
+  try {
+    const pdf=await pdfContext(batch.files,query,focus,batch.addImage,signal,refs?.map(x=>x.id));
+    return {images:batch.images,text:[batch.text,pdf.text].filter(Boolean).join('\n'),sources:pdf.sources,finish:batch.finish};
+  }catch(e){batch.finish(false);throw e}
 }

@@ -75,11 +75,12 @@ window.vlFiles=(()=>{
         const row=element('div','','vl-file'+(item.error?' error':''));
         const name=element('strong',item.name);
         name.title=item.name;row.append(name);
+        if(item.pages)row.append(button('阅读 · '+item.pages+' 页','阅读 '+item.name,()=>window.vlPDF.open(item,null,key),'keep'));
         if(item.error)row.append(element('span',item.error));
         else if(!item.id)row.append(element('span','正在解析…'));
         else row.append(button(item.keep?'加入资料库 ✓':'仅本次 ▾',item.keep?'改为仅本次':'加入项目资料库',()=>{item.keep=!item.keep;draw()},item.keep?'keep':''));
         row.append(button('×','移除 '+item.name,()=>{
-          items.splice(items.indexOf(item),1);discard(item.id);draw();
+          items.splice(items.indexOf(item),1);window.vlPDF.forget(item.id);discard(item.id);draw();
         },'vl-remove'));
         tray.append(row);
       }
@@ -107,9 +108,12 @@ window.vlFiles=(()=>{
     for(const f of library){
       const row=element('div','','vl-file');
       const title=element('strong',f.name);title.title=f.name;
-      row.append(title,element('span',f.image?'图片':f.chars+' 字'),button('移除','移除 '+f.name,async()=>{
+      row.append(title);
+      if(f.pages)row.append(button('阅读 · '+f.pages+' 页','阅读 '+f.name,()=>{shelf.close();window.vlPDF.open(f)},'keep'));
+      else row.append(element('span',f.image?'图片':f.chars+' 字'));
+      row.append(button('移除','移除 '+f.name,async()=>{
         if(!confirm('从当前项目资料库移除「'+f.name+'」？'))return;
-        try{await request('api/library?id='+f.id,'DELETE');await sync()}catch{output.textContent='移除失败，请重试。'}
+        try{await request('api/library?id='+f.id,'DELETE');window.vlPDF.forget(f.id);await sync()}catch{output.textContent='移除失败，请重试。'}
       }));
       list.append(row);
     }
@@ -133,7 +137,7 @@ window.vlFiles=(()=>{
   document.getElementById('vl-close').onclick=()=>shelf.close();
   function mount(el,key,bar,card){
     const box=el.parentElement;
-    keys.set(box,key);
+    keys.set(box,key);window.vlPDF.bind(el,key);
     let tray=box.querySelector('.vl-tray');
     if(!tray){
       tray=element('div','','vl-tray');tray.setAttribute('aria-live','polite');
@@ -153,6 +157,13 @@ window.vlFiles=(()=>{
   }
   sync();
   return {mount,sync,
+    async again(key,file,data){
+      const items=pending.get(key)||[];
+      if(items.length>=8)throw Error('一次最多添加 8 个文件。');
+      const next=await upload(new File([data],file.name,{type:'application/pdf'}));
+      items.push({...next,keep:false});pending.set(key,items);draw();
+    },
+    available(key,id){return library.some(f=>f.id===id)||(pending.get(key)||[]).some(f=>f.id===id)},
     ready(key){
       const items=pending.get(key)||[];
       if(items.some(f=>!f.id)){alert('请等待附件解析完成，或移除无法读取的文件。');return false}

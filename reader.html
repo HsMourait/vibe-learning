@@ -1,0 +1,221 @@
+<style>
+#pdf-reader{position:fixed;inset:0 auto 0 0;width:46vw;z-index:70;background:var(--sheet);border-right:1px solid var(--rule);color:var(--ink);display:flex;flex-direction:column;font:14px/1.45 var(--f-body,sans-serif)}
+#pdf-reader[hidden],#pdf-reader [hidden]{display:none}
+#pdf-reader header,#pdf-reader footer,#pdf-tools{display:flex;align-items:center;gap:6px;padding:12px 16px}
+#pdf-reader header{border-bottom:1px solid var(--rule)}
+#pdf-reader header strong{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:15px}
+#pdf-reader header span{font:700 10px/1.5 system-ui;letter-spacing:.08em;padding:3px 6px;color:var(--accent);background:var(--accent-soft);border-radius:5px}
+#pdf-reader button,.pdf-sources button{font:inherit;font-weight:500;border:1px solid var(--rule);color:var(--ink-2);background:var(--sheet);border-radius:8px;padding:6px 10px;cursor:pointer}
+#pdf-reader button:hover,.pdf-sources button:hover{color:var(--accent);background:var(--accent-soft)}
+#pdf-reader button:disabled{opacity:.45;cursor:default}
+#pdf-reader #pdf-close{border:none;font-size:20px;line-height:1}
+#pdf-tools{padding:9px 14px;flex-wrap:wrap;font-size:13px;color:var(--ink-2);font-variant-numeric:tabular-nums}
+#pdf-tools button{padding:5px 10px;min-height:32px}
+#pdf-num{width:54px;text-align:center;font:inherit;color:var(--ink);padding:5px 0;background:var(--paper);border:1px solid var(--rule);border-radius:7px;appearance:textfield}
+#pdf-num::-webkit-inner-spin-button{appearance:none}
+#pdf-prev,#pdf-next{font-size:16px!important;line-height:1!important}
+#pdf-minus{margin-left:auto}
+#pdf-scroll{flex:1;overflow:auto;overscroll-behavior:contain;min-height:0;background:#dfe4ec;padding:15px;position:relative}
+#pdf-sheet{margin:auto;position:relative;background:white;box-shadow:0 2px 12px #152b481c}
+#pdf-sheet canvas{display:block;width:100%;height:100%}
+#pdf-sheet .textLayer{position:absolute;inset:0;overflow:clip;line-height:1;text-align:initial;transform-origin:0 0;cursor:text;forced-color-adjust:none;caret-color:transparent;text-size-adjust:none;user-select:text}
+#pdf-sheet .textLayer :is(span,br){position:absolute;white-space:pre;color:transparent;cursor:text;transform-origin:0 0}
+#pdf-sheet .textLayer span.markedContent{top:0;height:0}
+#pdf-sheet .textLayer ::selection{background:#556ffc55}
+#pdf-reader footer{flex-wrap:wrap;justify-content:flex-end}
+#pdf-reader #pdf-explain{background:var(--accent);color:white;border-color:var(--accent)}
+#pdf-reader output{font-size:12px;flex:1;min-width:110px;color:var(--ink-2);overflow-wrap:anywhere}
+.pdf-sources{font-size:12px;color:var(--ink-3);display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-top:10px}
+.pdf-sources button{padding:4px 8px;font-size:12px;background:var(--accent-soft);border:0;color:var(--accent);max-width:100%;text-overflow:ellipsis;white-space:nowrap;overflow:hidden}
+#pdf-resume{display:none}
+@media(min-width:1000px){
+ body.reading #app,body.reading #home{margin-left:46vw;max-width:54vw;zoom:1;--z:1}
+ body.reading #app .view .grid{grid-template-columns:minmax(0,1fr);zoom:1;padding-inline:16px}
+ body.reading #app .grid>:is(.main,.composer-in,.rail){grid-column:1;grid-row:auto}
+ body.reading #app .toc{display:none}
+ body.reading #app .rail{position:static;display:flex;flex-direction:column;gap:10px}
+ body.reading #app .rail .card{position:static;width:auto}
+ body.reading #app .top{gap:6px}
+}
+@media(max-width:999px){
+ #pdf-reader{width:100%;z-index:500}
+ body.reading{overflow:hidden}
+ #pdf-tools{gap:4px;padding:7px}
+ #pdf-tools button{padding:5px 8px}
+ #pdf-reader footer{padding:10px}
+ #pdf-scroll{padding:8px}
+}
+</style>
+<aside id="pdf-reader" hidden aria-label="PDF 阅读器">
+<header><span>PDF</span><strong id="pdf-name"></strong><button type="button" id="pdf-close" aria-label="收起阅读器" title="收起阅读器">×</button></header>
+<div id="pdf-tools">
+<button type="button" id="pdf-prev" aria-label="上一页">‹</button>
+<input type="number" id="pdf-num" min="1" aria-label="跳到页码"><span id="pdf-count"></span>
+<button type="button" id="pdf-next" aria-label="下一页">›</button>
+<button type="button" id="pdf-minus" aria-label="缩小">−</button><button type="button" id="pdf-fit" title="恢复适应宽度">适宽</button><button type="button" id="pdf-plus" aria-label="放大">＋</button>
+</div>
+<div id="pdf-scroll"><div id="pdf-sheet"></div></div>
+<footer><output id="pdf-state" aria-live="polite"></output><button type="button" id="pdf-select" disabled>选文提问</button><button type="button" id="pdf-explain">讲解本页</button></footer>
+</aside>
+<script>
+window.vlPDF=(()=>{
+  const by=id=>document.getElementById('pdf-'+id);
+  const pane=by('reader'),sheet=by('sheet'),scroll=by('scroll'),status=by('state'),num=by('num');
+  const home=!!document.getElementById('new');
+  const cache=new Map(),keys=new WeakMap();
+  let lib,doc,file,key,selected='',page=1,zoom=1,epoch=0,task,resizeTimer;
+  const base=home?'/api/pdf?id=':'api/pdf?id=';
+  const storageKey=id=>'vl:page:'+id;
+  async function bytes(id){
+    if(cache.has(id))return cache.get(id);
+    const r=await fetch(base+encodeURIComponent(id),{cache:'no-store'});
+    if(!r.ok)throw Error('文件已移除或临时附件已过期，请重新上传。');
+    return new Uint8Array(await r.arrayBuffer());
+  }
+  async function remember(items=[]){
+    for(const f of items||[])if(f.pages&&!f.keep&&!cache.has(f.id)){
+      const data=await bytes(f.id).catch(e=>{e.code='attachments';throw e});
+      cache.set(f.id,data);
+      while([...cache.values()].reduce((s,x)=>s+x.length,0)>48*1024*1024) cache.delete(cache.keys().next().value);
+    }
+  }
+  function reset(){
+    epoch++;task?.cancel();task=null;
+    sheet.replaceChildren();selected='';by('select').disabled=true;by('explain').disabled=true;
+  }
+  function close(){
+    reset();pane.hidden=true;document.body.classList.remove('reading');
+    doc?.destroy();doc=null;file=null;
+    window.dispatchEvent(new Event('resize'));
+  }
+  function forget(id){cache.delete(id);if(file?.id===id)close()}
+  async function show(n,keepScroll=false){
+    if(!doc||pane.hidden)return;
+    reset();const seq=epoch;
+    page=Math.max(1,Math.min(doc.numPages,Math.trunc(Number(n))||1));
+    num.value=page;num.max=doc.numPages;
+    by('count').textContent='/ '+doc.numPages;
+    by('prev').disabled=page===1;by('next').disabled=page===doc.numPages;
+    by('fit').textContent=zoom===1?'适宽':Math.round(zoom*100)+'%';
+    status.textContent='正在读取第 '+page+' 页…';
+    try{
+      const pg=await doc.getPage(page);
+      if(seq!==epoch)return;
+      const size=pg.getViewport({scale:1});
+      const width=scroll.clientWidth-2*parseFloat(getComputedStyle(scroll).paddingLeft);
+      const scale=Math.min(width*zoom/size.width,6000/size.height);
+      const view=pg.getViewport({scale});
+      const ratio=Math.min(2,4000/view.width,6000/view.height,Math.sqrt(10000000/(view.width*view.height)));
+      const canvas=document.createElement('canvas');
+      canvas.width=Math.round(view.width*ratio);canvas.height=Math.round(view.height*ratio);
+      sheet.style.width=view.width+'px';sheet.style.height=view.height+'px';
+      sheet.style.setProperty('--total-scale-factor',String(scale*(pg.userUnit||1)));
+      const layer=document.createElement('div');layer.className='textLayer';
+      sheet.replaceChildren(canvas,layer);
+      if(!keepScroll)scroll.scrollTo(0,0);
+      task=pg.render({canvas,viewport:view,transform:[ratio,0,0,ratio,0,0]});
+      await task.promise;
+      if(seq!==epoch)return;
+      task=null;
+      const text=await pg.getTextContent();
+      if(seq!==epoch)return;
+      const hasText=text.items.some(x=>x.str?.trim());
+      if(hasText)await new lib.TextLayer({textContentSource:text,container:layer,viewport:view}).render();
+      if(seq!==epoch)return;
+      try{if((!key||file.keep)&&!cache.has(file.id))localStorage.setItem(storageKey(file.id),String(page))}catch{}
+      status.textContent=hasText?'选中文字后可提问':'图像页 · 可直接讲解';
+      by('explain').disabled=false;
+      pg.cleanup();
+    }catch(e){if(seq===epoch){status.textContent='此页显示失败，请尝试其他页。';console.warn(e.message)}}
+  }
+  async function open(item,n,from){
+    if(file?.id===item.id&&doc){await show(n||page);return}
+    close();
+    file=item;key=from;zoom=1;
+    const seq=epoch;
+    by('name').textContent=item.name;by('name').title=item.name;
+    by('count').textContent='';num.value='';pane.hidden=false;
+    status.textContent='正在打开…';document.body.classList.add('reading');
+    window.dispatchEvent(new Event('resize'));
+    try{
+      lib??=await import('/_pdfjs/build/pdf.min.mjs');
+      lib.GlobalWorkerOptions.workerSrc='/_pdfjs/build/pdf.worker.min.mjs';
+      const data=await bytes(item.id);
+      if(seq!==epoch)return;
+      const loaded=await lib.getDocument({data:data.slice(),isEvalSupported:false,cMapUrl:'/_pdfjs/cmaps/',cMapPacked:true,standardFontDataUrl:'/_pdfjs/standard_fonts/',wasmUrl:'/_pdfjs/wasm/'}).promise;
+      if(seq!==epoch){loaded.destroy();return}
+      doc=loaded;
+      try{n ||= Number(localStorage.getItem(storageKey(item.id)))}catch{}
+      await show(n||1);
+    }catch(e){if(seq===epoch)status.textContent=e.message.startsWith('文件已')?e.message:'无法打开 PDF，请确认文件可用。'}
+  }
+  by('prev').onclick=()=>show(page-1);by('next').onclick=()=>show(page+1);
+  num.onchange=()=>show(num.value);
+  num.onkeydown=e=>{if(e.key==='Enter'){e.preventDefault();num.blur()}};
+  for(const [id,step] of [['plus',.25],['minus',-.25],['fit',0]]){
+    by(id).onclick=()=>{zoom=step?Math.min(3,Math.max(.5,zoom+step)):1;show(page,true)};
+  }
+  by('close').onclick=close;
+  window.addEventListener('resize',()=>{
+    clearTimeout(resizeTimer);
+    if(doc&&!pane.hidden)resizeTimer=setTimeout(()=>show(page,true),160);
+  });
+  document.addEventListener('selectionchange',()=>{
+    const s=getSelection();
+    if(pane.hidden)return;
+    selected=s&&sheet.contains(s.anchorNode)&&sheet.contains(s.focusNode)?s.toString().trim():'';
+    by('select').disabled=!selected;
+  });
+  function target(){
+    const main=document.getElementById(home?'q':'ask-input');
+    return [...document.querySelectorAll('.card.on textarea')].find(el=>keys.get(el)===key)||main;
+  }
+  async function ask(quote){
+    const el=target();
+    if(!el||el.disabled||!file||!doc)return;
+    if(document.getElementById('pending')){status.textContent='请等待当前回答完成。';return}
+    const k=keys.get(el),id=file.id;
+    if(!window.vlFiles.available(k,id)){
+      if(!cache.has(id)){status.textContent='请从当前输入框重新添加资料。';return}
+      if(!confirm('这份临时 PDF 已使用过。要再附加到本次提问吗？'))return;
+      try{await window.vlFiles.again(k,file,cache.get(id))}catch(e){status.textContent=e.message;return}
+    }
+    const label='《'+file.name+'》第 '+page+' 页';
+    const q=quote?'请解释'+label+'中的这段话：“'+quote.slice(0,1800)+'”':'请结合原文、图表和公式讲解'+label+'。';
+    const hasDraft=!!el.value.trim();
+    if(hasDraft&&el.value.length+q.length>3900){status.textContent='输入框已有长草稿，请先处理草稿。';return}
+    el.value=(hasDraft?el.value+'\n':'')+q;
+    el.dispatchEvent(new Event('input',{bubbles:true}));
+    if(home)try{sessionStorage.setItem('vl-reader:'+id,String(page))}catch{}
+    if(!hasDraft&&!quote){
+      if(el.classList.contains('card-input'))el.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',bubbles:true}));
+      else el.form.requestSubmit();
+    }
+    if(innerWidth<1000)close();
+    if(quote||hasDraft)el.focus();
+  }
+  by('select').onmousedown=e=>e.preventDefault();
+  by('select').onclick=()=>ask(selected);
+  by('explain').onclick=()=>ask('');
+  document.addEventListener('click',e=>{
+    const b=e.target.closest('.pdf-sources [data-pdf-id]');
+    if(!b)return;
+    e.stopPropagation();
+    open({id:b.dataset.pdfId,name:b.dataset.pdfName},Number(b.dataset.pdfPage));
+  },true);
+  return {open,forget,remember,bind(el,k){keys.set(el,k)},
+    focus(k,items=[]){
+      if(home)return;
+      for(const item of items){
+        if(!item.pages)continue;
+        try{
+          const slot='vl-reader:'+item.id;
+          const n=Number(sessionStorage.getItem(slot));sessionStorage.removeItem(slot);
+          if(n){open(item,n,k);return {id:item.id,page:n}}
+        }catch{}
+      }
+      if(doc&&file&&!pane.hidden&&window.vlFiles.available(k,file.id))return {id:file.id,page};
+    }
+  };
+})();
+</script>
