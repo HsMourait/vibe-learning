@@ -1,5 +1,36 @@
 # Vibe Learning
 
+## 关于这个 Fork
+
+这里记录我在使用 Vibe Learning 时做过的一些修改，主要是为了在 Windows 上用自己的 Codex 账号学习。感谢 [Tasihi89 的原项目](https://github.com/Tasihi89/vibe-learning) 和 [chimestone 的 Windows 适配](https://github.com/chimestone/vibe-learning)。这个 Fork 从后者继续修改，欢迎有类似需求的人参考。
+
+- 在 Windows 上默认调用 Codex CLI，保留了 Claude Code 后端。
+- 可以设置默认模型、推理强度、联网搜索和超时，也可以只为某一次提问切换模型和推理强度。
+- 可以选择文件、拖放或粘贴截图。附件默认仅本次使用，也可以加到当前项目的资料库，以后提问时继续参考。
+
+### 我在 Windows 上的用法
+
+我使用的是 Node.js 24 和已登录的 Codex CLI。先用 `codex login status` 确认登录状态，再在 PowerShell 中运行下面的命令。也可以下载本仓库的源码 ZIP，解压后从 `npm ci` 开始。
+
+```powershell
+git clone https://github.com/HsMourait/vibe-learning.git
+cd vibe-learning
+npm ci
+powershell.exe -NoProfile -ExecutionPolicy Bypass -File .\install.ps1 -DesktopShortcut
+```
+
+双击 Vibe Learning 快捷方式打开，用 `npm stop` 停止服务。默认数据目录是项目下的 `data/`，也可以在安装前设置 `VIBE_LEARNING_HOME`。如果找不到 Codex，可设置 `VIBE_LEARNING_CODEX` 指向 codex.exe。切换回 Claude Code 可在安装前设置 `VIBE_LEARNING_BACKEND=claude`。
+
+首页右上角可保存模型设置。选择「Codex 默认」时由命令行工具选模型。新建学习项目会分别调用 Codex 开题和回答，使用自己的账号额度。此处调用会忽略个人 config.toml，正文生成完后整体显示。
+
+**关于附件**　文件在本机解析，提问时会把图片和相关文本发送给 Codex。临时附件在回答成功后释放，未发送或失败的暂存记录约 30 分钟后过期。资料库保留原文件和提取的文字，移除文件不会清除已有问答中引用的内容。
+
+支持 PDF、DOCX、XLSX、PPTX、文本、代码、PNG、JPEG 和 WebP。长文档按关键词选段，扫描件和内嵌图表建议另传截图。每个文件最多 12 MB，每批最多 8 个。
+
+---
+
+**下面保留上游 README 原文。** 其中的下载包、安装和更新命令指向上游版本，不包含本 Fork 的修改。
+
 想学什么，写一句话。AI 回答你的时候，会一边讲一边把背后的道理画成一张图：有哪几样东西、它们怎么连、背后是哪条规律。看懂了图，你就能自己往下推。
 
 本地适配版可在 Windows 和 Mac 上运行，使用你自己的 Claude Code。
