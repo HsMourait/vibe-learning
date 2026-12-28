@@ -1,3 +1,4 @@
+import {apiModels} from '../providers.mjs';
 import { useCodex, codexPath } from '../codex.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -8,11 +9,11 @@ import { claudeSync } from '../platform.mjs';
 
 const here = path.dirname(path.dirname(fileURLToPath(import.meta.url)));
 export function setupWindows() {
-  if (useCodex) {
+  if (useCodex && !apiModels.length) {
     const cli = codexPath();
     execFileSync(cli, ['--version'], {windowsHide:true,timeout:20000});
     execFileSync(cli, ['login','status'], {windowsHide:true,timeout:20000});
-  } else {
+  } else if (!useCodex) {
     claudeSync(['--version'], { stdio: 'pipe', timeout: 20000 });
     try {
       const status = JSON.parse(claudeSync(['auth', 'status'], { encoding: 'utf8', timeout: 20000 }));

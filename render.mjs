@@ -1,5 +1,6 @@
 // 学习页的生成和检查。服务每次打开一个学习项目，都用这里现场把 topic.json 和回答格式（answer-spec.md）
 // 填进 template.html；改了模板，所有项目下次打开就是新的。build.mjs、check.mjs 也用这里。
+import {apiModels} from './providers.mjs';
 import { useCodex } from './codex.mjs';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -23,7 +24,7 @@ export function renderTopic(dir) {
   if (useCodex) spec = spec.replace(/^.*用 Write 写到 files\/.*$/m, '- 需要整理或保存资料时，直接用文字块给出可复制的内容，不要输出 saved 或声称已写文件。');
   const template = fs.readFileSync(path.join(HERE, 'template.html'), 'utf8');
   return '<!DOCTYPE html>\n<html lang="zh-CN">\n' + template
-    .replaceAll('__AI_NAME__', useCodex ? 'Codex' : 'Claude')
+    .replaceAll('__AI_NAME__', useCodex ? (apiModels.length ? 'AI' : 'Codex') : 'Claude')
     .replaceAll('__AI_CLI__', useCodex ? 'Codex CLI' : 'Claude Code')
     .replaceAll('__AI_LOGIN__', useCodex ? 'codex login' : 'claude auth login')
     .replaceAll('__AI_CMD__', useCodex ? 'codex' : 'claude')

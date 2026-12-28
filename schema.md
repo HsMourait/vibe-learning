@@ -101,3 +101,11 @@
 - 项目内的 `library/<id>.mode` 保存 auto、manual 或 off，缺省为 auto。新 PDF 的资料记录增加 ocr 对象，按从 1 开始的页码存文字。旧资料的补充识别结果保存在同目录的 `<id>.ocr`，移除文件时一并清理。
 - `data/memory.json` 保存可编辑的 text 字段，最多 1600 字符。回答末行可选的 memory 对象更新掌握、在学、复习、偏好，未返回时保留已有内容。
 - 问答可选 stats 字段包含 usage、calls、history、other、memory 和 updated。usage 的 input_tokens 包含 cached_input_tokens，另有 output_tokens。pdfSources 的 visual、ocr 区分页图、识别文字和原生文字。旧记录无需迁移。
+
+## 阶段总结
+
+每个项目的 `data/summaries/<问答 ID>.json` 单独保存节点快照。id 指向原问答，question 是原问题，title 和 text 为可编辑标题和 Markdown 正文，at 和 updated 分别记录创建和修改时间。按 id 关联，无需重写原问答。旧项目没有此目录时按空列表处理。
+
+`codex-settings.json` 也可保存 API 模型：`model` 为 `api:提供商:模型ID`，`effort` 为 `auto`，`search` 保留但不发送。密钥和地址不落盘。
+
+问答 stats.model 记录选择的模型标签，stats.reported 记录服务端返回的模型名列表（含分批调用）。可选字段，旧记录无需补填。

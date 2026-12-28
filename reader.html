@@ -156,6 +156,9 @@ window.vlPDF=(()=>{
     by(id).onclick=()=>{zoom=step?Math.min(3,Math.max(.5,zoom+step)):1;show(page,true)};
   }
   by('close').onclick=close;
+  document.addEventListener('keydown',e=>{
+    if(e.key==='Escape'&&!e.isComposing&&!pane.hidden&&!document.querySelector('dialog[open],#modal:not([hidden]),#mapview:not([hidden])')&&!e.target.matches('textarea,[contenteditable]'))close();
+  });
   window.addEventListener('resize',()=>{
     clearTimeout(resizeTimer);
     if(doc&&!pane.hidden)resizeTimer=setTimeout(()=>show(page,true),160);

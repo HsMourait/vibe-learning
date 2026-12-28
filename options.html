@@ -10,7 +10,14 @@
 .vl-controls small {color:var(--ink-2);font-size:11px;flex-basis:100%}
 .card:not(.on) .vl-controls {display:none}
 #vl-settings {position:absolute;right:20px;top:18px;background:var(--sheet);border-color:var(--rule);padding:8px 13px;font-size:13px;display:flex;gap:7px;align-items:center}
-#vl-dialog {width:min(410px,92vw);padding:23px;border:1px solid var(--rule);border-radius:20px;background:var(--sheet);color:var(--ink);box-shadow:0 16px 65px #0002;font:14px var(--f-body,sans-serif);max-height:90dvh;overflow:auto;margin:auto}
+#vl-dialog [hidden]{display:none!important}
+#vl-providers{border:1px solid var(--rule);border-radius:12px;padding:12px}
+#vl-providers summary{cursor:pointer;font-weight:600}
+#vl-preview-list{max-height:155px;overflow:auto;font-size:13px;line-height:1.8;overflow-wrap:anywhere;white-space:pre-line}
+#vl-preview-list:not(:empty){margin-top:10px}
+#vl-providers p{margin:8px 0}
+#vl-providers output{display:block;margin:8px 0;overflow-wrap:anywhere}
+#vl-dialog {width:min(490px,92vw);padding:23px;border:1px solid var(--rule);border-radius:20px;background:var(--sheet);color:var(--ink);box-shadow:0 16px 65px #0002;font:14px var(--f-body,sans-serif);max-height:90dvh;overflow:auto;margin:auto}
 #vl-dialog::backdrop {background:#11182755;backdrop-filter:blur(3px)}
 #vl-dialog h2 {font-size:19px;margin:0 0 6px}
 #vl-dialog p {font-size:13px;color:var(--ink-2);line-height:1.6;margin:0 0 14px}
@@ -31,6 +38,20 @@
 <label>模型<select name="model"></select></label>
 <label>推理强度<select name="effort"></select></label>
 <div id="vl-global">
+<details id="vl-providers">
+<summary>管理模型提供商</summary>
+<label>服务商<select id="vl-provider"></select></label>
+<p id="vl-plan"></p>
+<button type="button" id="vl-preview">免密钥预览免费目录</button>
+<div id="vl-preview-list" aria-live="polite"></div>
+<label id="vl-base-label" hidden>接口根地址<input id="vl-base" placeholder="https://example.com/v1" autocomplete="off"></label>
+<label id="vl-key-label">API Key<input type="password" autocomplete="off" id="vl-provider-key" placeholder="仅在本次服务运行期间保留"></label>
+<p><a id="vl-key-link" rel="noreferrer" target="_blank">获取密钥 ↗</a></p>
+<button type="button" id="vl-connect">测试连接并获取模型</button>
+<button type="button" id="vl-disconnect" hidden>断开</button>
+<output id="vl-result" role="status"></output>
+<p>连接只查询目录，不发送学习资料。选择云端模型后，问答、记忆及选中的附件会发给对应服务。重启后需重新连接，环境变量配置除外。</p>
+</details>
 <label>联网搜索<select name="search"><option value="disabled">关闭</option><option value="cached">缓存搜索</option><option value="live">实时搜索</option></select></label>
 <label>等待超时（秒）<input type="number" name="timeout" min="10" max="3600" required></label>
 </div>
@@ -45,20 +66,24 @@ window.vlOptions = (() => {
   const dialog=document.getElementById('vl-dialog');
   const form=dialog.querySelector('form'), fields=form.elements;
   const info=form.querySelector('output');
-  const labels={minimal:'极低',low:'低',medium:'中等',high:'高',xhigh:'很高',max:'最大',ultra:'超高',persistent:'持续',none:'无'};
+  const labels={auto:'服务商默认',minimal:'极低',low:'低',medium:'中等',high:'高',xhigh:'很高',max:'最大',ultra:'超高',persistent:'持续',none:'无'};
   const label=x=>(labels[x]||x)+' · '+x;
   const current=k=>overrides.get(k)||config.defaults;
   const find=id=>config.models.find(m=>m.id===id)||config.models[0];
   let activeKey=null, mainKey='home';
   function fill(model,effort,value,notify) {
-    model.replaceChildren(...config.models.map(m=>new Option(m.name,m.id)));
+    model.replaceChildren(...config.models.map(m=>new Option(m.name+(m.vision===true?' · 支持图片':m.vision===false?' · 仅文字':'')+(m.connected===false?' · 未连接':''),m.id)));
     model.value=find(value.model).id;
     const levels=()=>{
       const supported=find(model.value).levels;
       const prev=effort.value||value.effort;
       effort.replaceChildren(...supported.map(l=>new Option(label(l),l)));
       effort.value=supported.includes(prev)?prev:supported.includes('medium')?'medium':supported[0];
-      if(prev!==effort.value) notify('该模型不支持原档位，已切换为'+label(effort.value));
+      const api=effort.value==='auto';
+      if(find(model.value).connected===false)notify('此模型未连接，请先打开模型设置。');
+      effort.disabled=api;
+      if(model===fields.model) fields.search.closest('label').hidden=api;
+      if(!api && prev!==effort.value) notify('该模型不支持原档位，已切换为'+label(effort.value));
     };
     effort.replaceChildren();
     levels();
@@ -117,14 +142,79 @@ window.vlOptions = (() => {
     form.querySelector('[type=submit]').textContent=key?'仅本次使用':'保存';
     document.getElementById('vl-title').textContent=key?'本次追问':'模型设置';
     document.getElementById('vl-description').textContent=key?'只对这次追问生效。':'用于之后的提问。每次发送前仍可临时切换。';
-    load(current(key));
+    drawSources();load(current(key));
     dialog.showModal();
   }
+  const byId=id=>document.getElementById('vl-'+id);
+  const source=byId('provider'),secret=byId('provider-key'),base=byId('base');
+  const connect=byId('connect'),remove=byId('disconnect'),result=byId('result');
+  function drawSources(){
+    const selected=source.value;
+    source.replaceChildren(...config.providers.map(p=>new Option(p.name+(p.count?' · '+p.count+' 个模型':''),p.id)));
+    if(selected)source.value=selected;
+    describe();
+  }
+  function describe(){
+    const p=config.providers.find(p=>p.id===source.value);
+    secret.value='';base.value='';result.textContent='';
+    byId('plan').textContent=p.hint;
+    byId('preview').hidden=p.id!=='OPENROUTER';
+    byId('preview-list').textContent='';
+    byId('key-label').hidden=p.id==='OLLAMA';
+    byId('base-label').hidden=p.id!=='CUSTOM';
+    byId('key-link').hidden=!p.link;
+    byId('key-link').href=p.link||'';
+    remove.hidden=!p.session;
+    secret.placeholder=p.count&&p.id!=='CUSTOM'?'已配置，留空可重新查询':'仅在本次服务运行期间保留';
+  }
+  byId('preview').onclick=async function(){
+    const out=byId('preview-list');
+    this.disabled=true;out.textContent='正在读取公开目录…';
+    try{
+      const r=await fetch('/api/providers',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action:'preview'})});
+      if(!r.ok)throw Error();
+      const {models}=await r.json();
+      if(source.value==='OPENROUTER')out.textContent='可指定 '+models.length+' 个免费模型，实际可用性以账号为准。\n'+models.map(m=>m.id+(m.vision?' · 支持图片':'')).join('\n');
+    }catch{if(source.value==='OPENROUTER')out.textContent='暂时无法读取公开目录。'}
+    finally{this.disabled=false}
+  };
+  source.onchange=describe;
+  drawSources();
+  dialog.addEventListener('close',()=>{secret.value='';base.value=''});
+  async function manage(action){
+    const body={id:source.value,action,key:secret.value,base:base.value.trim()};
+    secret.value='';
+    source.disabled=secret.disabled=base.disabled=connect.disabled=remove.disabled=true;
+    result.textContent='正在连接…';
+    try{
+      const res=await fetch('/api/providers',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const data=await res.json();
+      if(!res.ok){result.textContent=data.error;return}
+      config=data.config;
+      const prev=fields.model.value;
+      drawSources();
+      for(const [k,v] of overrides)if(!config.models.some(m=>m.id===v.model))overrides.delete(k);
+      refresh();
+      if(activeKey===null){
+        fill(fields.model,fields.effort,{model:prev,effort:fields.effort.value},msg=>info.textContent=msg);
+        info.textContent=config.warning;
+        result.textContent=action==='disconnect'?'已断开临时连接，恢复启动配置。':
+          '目录已更新，共 '+data.count+' 个模型。'+(data.remaining!=null?'今日剩余 '+data.remaining+' 次。':'')+'请在上方选择模型后保存。';
+      }
+      try{localStorage.setItem('vl-defaults',String(Date.now()))}catch{}
+    }catch{result.textContent='连接失败，请检查服务。'}
+    finally{source.disabled=secret.disabled=base.disabled=connect.disabled=remove.disabled=false}
+  }
+  connect.onclick=()=>manage('connect');
+  remove.onclick=()=>manage('disconnect');
   document.getElementById('vl-cancel').onclick=()=>dialog.close();
   document.getElementById('vl-reset').onclick=()=>load(activeKey?config.defaults:config.factory);
   form.onsubmit=async e=>{
     e.preventDefault();
+    if(secret.value){info.textContent='请先测试连接，或清空未提交的密钥。';return}
     const value={model:fields.model.value,effort:fields.effort.value,search:fields.search.value,timeout:fields.timeout.valueAsNumber};
+    if(connect.disabled){info.textContent='请等待连接完成。';return}
+    if(find(value.model).connected===false){info.textContent='请先在首页连接该服务。';return}
     if(activeKey) overrides.set(activeKey,value);
     else {
       const save=form.querySelector('[type=submit]');
@@ -133,13 +223,19 @@ window.vlOptions = (() => {
         const r=await fetch('/api/options',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)});
         if(!r.ok) throw Error();
         config=await r.json();
-        overrides.delete('home');
+        overrides.delete(mainKey);
         try {localStorage.setItem('vl-defaults',String(Date.now()))} catch {}
       } catch {info.textContent='保存失败，请刷新后重试。';return}
       finally {save.disabled=false}
     }
     dialog.close();refresh();
   };
+  if(!document.getElementById('new')&&document.getElementById('btn-stages')){
+    const settings=document.createElement('button');
+    settings.type='button';settings.className='btn';settings.textContent='模型';settings.title='模型设置';
+    settings.onclick=()=>open(null);
+    document.getElementById('btn-stages').before(settings);
+  }
   if(document.getElementById('new')){
     const settings=document.createElement('button');
     settings.id='vl-settings';settings.type='button';

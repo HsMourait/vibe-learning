@@ -114,6 +114,17 @@ a { color: var(--accent); }
 @media (min-width: 900px) { .view:not(:has(.rail .card)) .grid { grid-template-columns: minmax(0, 1fr) minmax(0, 780px) minmax(0, 1fr); } }
 .grid > .main, .grid > .composer-in { grid-column: 2; }
 .grid > .rail { grid-column: 3; }
+#app.hide-rail #rail,#app.hide-toc .toc,body.reading #toggle-toc { display:none; }
+#app.hide-toc .main > .trail.inline { display:block; }
+@media(min-width:900px){
+  #app.hide-rail .view .grid { grid-template-columns:minmax(0,1fr) minmax(0,780px) minmax(0,1fr); }
+}
+@media(max-width:1439px){ #toggle-toc { display:none; } }
+.top .panel-toggle { font-size:13px;padding:6px 9px;white-space:nowrap; }
+.panel-toggle[aria-expanded="true"] { color:var(--accent);background:var(--accent-soft); }
+.qa-actions { display:flex;align-items:center;justify-content:space-between;gap:12px; }
+.qa-actions .stage-mark { min-width:0; }
+.qa-actions .next-topic { flex:none;color:var(--accent);font-size:13px; }
 #stream { padding-top: 28px; padding-bottom: 40px; }
 .main { container-type: inline-size; min-width: 0; grid-row: 1; }
 .rail { position: relative; min-width: 0; grid-row: 1; }
@@ -546,8 +557,38 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation: none !important; }
 }
+
+.stage-mark{display:flex;align-items:center;gap:6px;background:transparent;border:0;padding:6px 0;color:var(--ink-2);font:inherit;font-size:13px;cursor:pointer;max-width:100%;text-align:left}
+.stage-mark span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.stage-mark svg{flex:none;width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.6}
+.stage-mark:hover,.stage-mark.saved,.mb-q.stage-saved{color:var(--accent)}
+.stage-mark.saved{font-weight:600}
+.stage-mark.saved svg{fill:currentColor}
+#stage{margin:auto;width:min(600px,94vw);padding:22px;border-radius:18px;border:1px solid var(--rule);background:var(--sheet);color:var(--ink);max-height:88dvh;overflow:auto;box-shadow:var(--shadow);overflow-wrap:anywhere}
+#stage::backdrop{background:#10182555}
+#stage header,#stage footer,#stage .stage-row{display:flex;align-items:center;flex-wrap:wrap;gap:10px}
+#stage header{justify-content:space-between;margin-bottom:16px;font-size:18px}
+#stage footer{margin-top:18px;justify-content:flex-end}
+#stage .stage-row{margin:12px 0}
+#stage label,#stage small,#stage output{display:block;color:var(--ink-2);font-size:13px}
+#stage output:not(:empty){margin-top:10px}
+#stage input,#stage textarea,#stage select{width:100%;border:1px solid var(--rule);background:var(--sheet);color:inherit;border-radius:9px;padding:9px;font:inherit;margin:4px 0 10px}
+#stage textarea{height:clamp(140px,34vh,390px);resize:vertical;line-height:1.65;font-size:15px}
+#stage .stage-row select{flex:1;min-width:110px;width:0;margin:0;font-size:14px}
+#stage .stage-save{background:var(--accent);color:white}
+#stage .rt-card{width:100%;margin:8px 0;min-height:0}
+#stage .md{line-height:1.8;margin-top:14px}
+#stage .md img{max-width:100%}
+#stage h2{font-size:21px;margin:0 0 6px}
+#stage button:disabled{opacity:.5;cursor:default}
+@media(max-width:600px){.top{gap:6px}.top .btn{padding:6px 8px}#stage{padding:15px}}
 </style>
 
+<dialog id="stage" aria-labelledby="stage-heading">
+  <header><strong id="stage-heading">阶段总结</strong><button type="button" class="btn" id="stage-close">关闭</button></header>
+  <div id="stage-content"></div>
+  <output id="stage-status" role="status"></output>
+</dialog>
 <div class="app" id="app">
   <header class="top">
     <a class="btn home" href="/" title="首页" aria-label="首页"><svg viewBox="0 0 24 24" width="17" height="17" aria-hidden="true"><path d="M4 10.5 12 4l8 6.5V19a1 1 0 0 1-1 1h-4.5v-5.5h-5V20H5a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/></svg></a>
@@ -556,6 +597,9 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     <nav class="parts-nav" id="parts-nav" aria-label="这一集分几段" hidden><button type="button" data-part="pre">预习</button><button type="button" data-part="learn">学</button><button type="button" data-part="review">复习</button></nav>
     <button type="button" class="btn" id="btn-video" hidden>视频</button>
     <button type="button" class="btn" id="btn-retells" data-go="~r" hidden>复述</button>
+    <button type="button" class="btn panel-toggle" id="toggle-toc" aria-controls="page-toc" hidden>目录</button>
+    <button type="button" class="btn panel-toggle" id="toggle-rail" aria-controls="rail" hidden>备注</button>
+    <button type="button" class="btn" id="btn-stages" title="阶段总结">总结</button>
     <button type="button" class="btn" id="btn-map" title="所有页和问题画成一张地图">地图</button>
   </header>
 
@@ -995,8 +1039,10 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
 
   // ---------- 给 __AI_NAME__ 的材料 ----------
   function qaGist(qa) {
+    const full=answerText(qa);
+    const gist=full.length>400?full.slice(0,220)+'…'+full.slice(-179):full;
     const views = arr(qa.blocks).filter((b) => b.t === 'view').map((b) => (b.title ? '「' + b.title + '」' : KINDS[b.kind] || '') + (b.alt ? '：' + b.alt : ''));
-    return '问：' + short(qa.q,300) + '\n答：' + answerText(qa).slice(0, 400) + (views.length ? '\n配的图：' + short(views.join('、'),180) : '');
+    return '问：' + short(qa.q,300) + '\n答：' + gist + (views.length ? '\n配的图：' + short(views.join('、'),180) : '');
   }
   // 一页是怎么一路长出来的：每一步是在哪条回答里选中了哪一段
   const chainTo = (t) => pathTo(t).map((x) => {
@@ -1053,6 +1099,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   function recentFor(t) {
     return pageQAs(t).filter(q=>!isLesson(q)&&!q.interrupted).slice(window.vlFiles?-3:-5);
   }
+  const progression='连续学习时，结合学习目标、最近问答和进度，每轮主动推进一个小步骤。答对、表示已懂或要求跳过时，简短确认后直接教下一个未掌握的点，给出具体例子或一道可作答的小题。答错时点出关键原因，给一个针对性的重试机会。讲完知识点时把下一步写在正文末尾，不要只预告标题、询问是否继续或等学习者追问。遇到需要学习者作答的地方停下，不替他作答。明确要求暂停、总结、只回答当前问题、询问软件使用或本阶段已完成时，按要求收尾。';
   function buildPrompt(question, t, card, near) {
     // 课程里预先放好的笔记不算「最近的问答」，它们在上面单独给
     const recent = recentFor(t).map(qaGist).join('\n\n') || '（这一页还没有问答）';
@@ -1065,11 +1112,12 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       (/资料库.{0,12}(?:缓存|使用|保留|读取)|保留.{0,8}文件|每次.{0,6}读取|已经.{0,5}学过|讲过了|^谢谢|^我懂了/.test(question)||/^[\s\d.+*/=()%-]+$|^[a-d]$/i.test(question));
     if(brief)return [
       '你是中文学习导师。用一到三句话回应学习进度、核对答案或解释使用问题。正文输出一行 JSON {"t":"text","md":"回答"}。没有足够依据时先澄清，不重复讲课。历史内容仅供参考。',
-      '主题：'+TOPIC.title,chain.at(-1),'最近问答：'+recent,'本次提问：'+question
+      progression,'主题：'+TOPIC.title,short(TOPIC.scope||'',350),chain.at(-1),'最近问答：'+recent,'本次提问：'+question
     ].filter(Boolean).join('\n');
     return [
       '你是学习者的导师。他在自己电脑上的学习页面里问你问题；页面会把你的输出画成带图的回答。',
       '【回答格式】\n' + SPEC,
+      retell?'':progression,
       '学习者：' + (TOPIC.learner || '没有说明'),
       '主题：' + TOPIC.title + (TOPIC.scope ? '。他想弄懂：' + TOPIC.scope : ''),
       '参考资料：\n' + sources,
@@ -1143,7 +1191,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
         else if (!$('ask-input').value) { $('ask-input').value = question; autosize(); }
         renderStream();
       }
-      if (code !== 'cancelled') toast(code==='attachments'?e.message:ERR[code] || ERR.upstream_error);
+      if (code !== 'cancelled') toast(['attachments','provider_error'].includes(code)?e.message:ERR[code] || ERR.upstream_error);
     } finally {
       window.vlFiles?.sync();
       clearInterval(tick);
@@ -1191,6 +1239,8 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const number=n=>Number.isSafeInteger(n)?n.toLocaleString():'未返回';
     const total=u?number(u.input_tokens+u.output_tokens)+' Tokens':info?'用量未返回':'已发送资料';
     const details=info?[
+      info.model?'选择 · '+info.model:'',
+      arr(info.reported).length?'服务返回 · '+info.reported.join('、'):'',
       u?'输入 '+number(u.input_tokens)+'（含缓存命中 '+number(u.cached_input_tokens)+'） · 输出 '+number(u.output_tokens):'',
       '历史问答 '+number(info.history)+' 条 · 学习记忆'+(info.memory?'已使用':'未使用')+(info.updated?'，已更新':''),
       info.calls>1?'含分批阅读，共 '+number(info.calls)+' 次调用':'',
@@ -1199,7 +1249,121 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const refs=pages.length?'<div class="pdf-sources">'+pages.map(x=>'<button type="button" data-pdf-id="'+x.id+'" data-pdf-page="'+x.page+'" data-pdf-name="'+esc(x.name)+'">'+esc(x.name)+' · 第 '+x.page+' 页 · '+(x.visual?'页图':x.ocr?'OCR 文字':'文字')+'</button>').join('')+'</div>':'';
     return '<details class="vl-usage"><summary>'+total+(pages.length?' · PDF '+pages.length+' 页':'')+'</summary>'+details+refs+'</details>'+(info?.memoryError?'<small>学习记忆保存失败</small>':'');
   }
-  function qaHTML(qa) {
+  // 每份总结用终点问答的 ID 单独存档，原备注删除后仍可查阅。
+  const stage=$('stage'), stageBody=$('stage-content'), stageStatus=$('stage-status');
+  let summaries=new Map(), drafting=null, saving=false, dirty=false;
+  function stageMark(qa){
+    const saved=summaries.get(qa.id);
+    return '<button type="button" class="stage-mark'+(saved?' saved':'')+'" data-stage="'+esc(qa.id)+'"><svg viewBox="0 0 20 20" aria-hidden="true"><path d="M4 3Q4 2 5 2H15Q16 2 16 3V17L10 13L4 17Z"/></svg><span>'+
+      (saved?'阶段总结 · '+esc(saved.title):'标为阶段总结')+'</span></button>';
+  }
+  function stageScreen(html){
+    stageBody.innerHTML=html;
+    stageStatus.textContent='';
+    dirty=false;
+    if(!stage.open)stage.showModal();
+    stage.scrollTop=0;
+  }
+  function closeStage(){
+    if(saving||(dirty&&!confirm('放弃尚未保存的总结修改？')))return;
+    drafting?.abort();
+    drafting=null;
+    stage.close();
+  }
+  $('stage-close').onclick=closeStage;
+  stage.oncancel=e=>{e.preventDefault();closeStage()};
+  stage.onclick=e=>e.stopPropagation();
+  function stageList(){
+    const entries=[...summaries.values()].sort((a,b)=>String(b.at).localeCompare(String(a.at)));
+    stageScreen(entries.length?entries.map(s=>'<button class="rt-card" data-review="'+esc(s.id)+'"><b>'+esc(s.title)+'</b><small>'+esc(s.at?.slice(0,10))+' · '+esc(short(s.question,60))+'</small></button>').join(''):
+      '<p>在一段学习的最后一条回答下，点「标为阶段总结」即可保存。</p>');
+    for(const b of stageBody.querySelectorAll('[data-review]'))b.onclick=()=>reviewStage(summaries.get(b.dataset.review));
+  }
+  $('btn-stages').onclick=stageList;
+  function reviewStage(s){
+    if(!s)return stageList();
+    const qa=qaById(s.id);
+    stageScreen('<h2>'+esc(s.title)+'</h2><small>'+esc(s.at.slice(0,10))+' · '+esc(s.question)+'</small><div class="md" id="stage-note"></div>'+
+      '<footer><button class="btn" id="stage-all">全部总结</button><button class="btn" id="stage-jump" '+(qa?'':'disabled')+'>'+(qa?'回到节点':'原节点已移除')+'</button><button class="btn" id="stage-edit">编辑</button><button class="btn" id="stage-delete">移除</button></footer>');
+    const note=document.createElement('template');
+    note.innerHTML=md(s.text);
+    note.content.querySelectorAll('img,button,input,form,style,svg,video,audio,iframe').forEach(el=>el.remove());
+    $('stage-note').append(note.content);
+    $('stage-all').onclick=stageList;
+    $('stage-jump').onclick=()=>{stage.close();closeMap();navigate(pageOf(qa),{qa:s.id})};
+    $('stage-edit').onclick=()=>editStage(qa,s);
+    $('stage-delete').onclick=async()=>{
+      if(!S.db||saving||!confirm('移除这份阶段总结？原问答会保留。'))return;
+      saving=true;
+      try{
+        await S.db.doc('summaries/'+s.id).delete();
+        summaries.delete(s.id);renderStream();stageList();
+      }catch{stageStatus.textContent='移除失败，请重试。'}finally{saving=false}
+    };
+  }
+  function excerpt(q){
+    return [answerText(q),...arr(q.blocks).filter(b=>b.t==='view').map(b=>b.alt||b.title)].filter(Boolean).join('\n\n');
+  }
+  function editStage(qa,old){
+    const id=old?.id||qa.id, question=old?.question||qa.q;
+    const page=qa?pageQAs(pageOf(qa)):[];
+    const range=page.slice(0,page.indexOf(qa)+1);
+    let start=0;
+    range.slice(0,-1).forEach((q,i)=>{if(summaries.has(q.id))start=i+1});
+    const ai=qa&&window.vlFiles;
+    stageScreen('<small>截至 · '+esc(short(question,100))+'</small>'+
+      (ai?'<div class="stage-row"><label for="stage-start">从</label><select id="stage-start">'+range.map((q,i)=>'<option value="'+i+'">'+(i+1)+' · '+esc(short(q.q,45))+'</option>').join('')+'</select><button class="btn" id="stage-generate">AI 起草</button></div><small id="stage-range"></small>':'')+
+      '<label for="stage-title">标题</label><input id="stage-title" maxlength="100"><label for="stage-text">总结正文</label><textarea id="stage-text" placeholder="写下关键结论、例子和下次要复习的内容"></textarea>'+
+      '<footer><button class="btn" id="stage-cancel">取消</button><button class="btn stage-save" id="stage-save">保存总结</button></footer>');
+    const title=$('stage-title'),text=$('stage-text'),save=$('stage-save');
+    title.value=old?.title||short(question,42);
+    text.value=old?.text??excerpt(qa);
+    title.oninput=text.oninput=()=>{dirty=true};
+    $('stage-cancel').onclick=closeStage;
+    if(ai){
+      const select=$('stage-start'),generate=$('stage-generate');
+      select.value=String(start);
+      const notes=()=>range.slice(+select.value).map(q=>'问：'+q.q+'\n答：'+excerpt(q)).join('\n\n');
+      select.onchange=()=>{
+        generate.disabled=notes().length>24000;
+        $('stage-range').textContent=generate.disabled?'问答文字过长，请选择更晚的起点。':'起草会发送本页 '+(range.length-Number(select.value))+' 条问答文字，不附带资料。直接保存不调用模型。';
+      };
+      select.onchange();
+      generate.onclick=async()=>{
+        if(drafting||saving)return;
+        const ctrl=drafting=new AbortController();
+        generate.disabled=save.disabled=select.disabled=text.readOnly=title.readOnly=true;
+        stageStatus.textContent='正在整理这一段学习内容…';
+        try{
+          const res=await fetch('api/summary',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({notes:notes()}),signal:ctrl.signal});
+          const result=await res.json();
+          if(ctrl.signal.aborted)return;
+          if(!res.ok)throw Error(result.error);
+          const u=result.usage;
+          stageStatus.textContent=u?'本次起草 '+(u.input_tokens+u.output_tokens).toLocaleString()+' Tokens':'用量未返回';
+          if((dirty||old)&&!confirm('用新草稿替换编辑框里的内容？保存后才会更新存档。'))return;
+          title.value=result.title||title.value;text.value=result.text;dirty=true;
+        }catch{if(!ctrl.signal.aborted)stageStatus.textContent='生成失败，原文已保留。可以重试或自行编辑。'}
+        finally{
+          if(drafting===ctrl)drafting=null;
+          generate.disabled=save.disabled=select.disabled=text.readOnly=title.readOnly=false;
+        }
+      };
+    }
+    save.onclick=async()=>{
+      if(saving||drafting)return;
+      if(!title.value.trim()||!text.value.trim()){stageStatus.textContent='请填写标题和正文。';return}
+      if(!S.db){stageStatus.textContent='请连接本机服务后再保存。';return}
+      const record={id,question,title:title.value.trim(),text:text.value.trim(),at:old?.at||now(),updated:now()};
+      saving=save.disabled=true;
+      try{
+        await S.db.doc('summaries/'+id).set(record);
+        summaries.set(id,record);dirty=false;stage.close();renderStream();toast('阶段总结已保存');
+      }catch{stageStatus.textContent='保存失败，编辑内容已保留，请重试。'}
+      finally{saving=save.disabled=false}
+    };
+  }
+  function qaHTML(qa,latest=false) {
     // 旧数据里「换个角度」加上的图，接在原回答后面
     const blocks = arr(qa.blocks).concat(...arr(qa.extra).map((ex) => arr(ex.blocks)));
     const t = pageOf(qa);
@@ -1216,7 +1380,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     // 课程里：预先放好的笔记带 lesson；学习者在笔记某一块旁边问的（near），接在那一块后面，往里缩一点
     const cls = isLesson(qa) ? ' lesson' : !qa.thread && qa.near && COURSE() ? ' asked' : '';
     return '<article class="qa' + cls + '" id="qa-' + esc(qa.id) + '" data-qa="' + esc(qa.id) + '"><div class="q">' + esc(qa.q) + '</div>' +
-      '<div class="a">' + inner + (qa.interrupted ? '<p class="hint">回答中断了，上面是收到的部分。</p>' : '') + rt + '</div>' + pdfLinks(qa) + '</article>';
+      '<div class="a">' + inner + (qa.interrupted ? '<p class="hint">回答中断了，上面是收到的部分。</p>' : '') + rt + '</div>' + '<div class="qa-actions">'+stageMark(qa)+(latest===true&&!S.pending&&!qa.interrupted&&!isLesson(qa)?'<button type="button" class="btn next-topic" data-continue>继续学习 →</button>':'')+'</div>' + pdfLinks(qa) + '</article>';
   }
   // 一页的问答。课程的开头那一页：这一集的标题，然后笔记一块一块排下来，分三段；
   // 学习者在某一块旁边问的（near），接在那一块后面；正在回答的也放在那里
@@ -1224,7 +1388,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const p = S.pending && S.pending.t === t ? S.pending : null;
     const pend = () => '<article class="qa' + (p.near ? ' asked' : '') + '"><div class="q">' + esc(p.q) + '</div><div class="a" id="pending">' + pendingInner() + '</div></article>';
     const lessons = !t && COURSE() ? qs.filter(isLesson) : [];
-    if (!lessons.length) return qs.map(qaHTML).join('') + (p ? pend() : '');
+    if (!lessons.length) return qs.map((q,i)=>qaHTML(q,i===qs.length-1)).join('') + (p ? pend() : '');
     const ids = new Set(lessons.map((q) => q.id));
     const after = {};
     const loose = [];
@@ -1355,8 +1519,10 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const trail = t ? trailHTML() : '';
     const oldToc = document.querySelector('#stream .toc');
     const tocTop = oldToc ? oldToc.scrollTop : 0;
-    $('stream').innerHTML = (S.qas.length ? '<nav class="toc" aria-label="目录">' + tocHTML() + '</nav>' : '') +
+    $('stream').innerHTML = (S.qas.length ? '<nav class="toc" id="page-toc" aria-label="目录">' + tocHTML() + '</nav>' : '') +
       '<div class="main" id="main">' + (trail ? '<nav class="trail inline" aria-label="这一页是怎么来的">' + trail + '</nav>' : '') + main + '</div><aside class="rail" id="rail" aria-label="备注">' + notes.map(cardHTML).join('') + '</aside>';
+    $('toggle-toc').hidden=!S.qas.length;
+    $('toggle-rail').hidden=!notes.length;
     window.vlOptions?.page(t);
     // 目录重画后停在原来滚到的地方；换了页才把这一页滚进视野
     const toc = document.querySelector('#stream .toc');
@@ -1408,7 +1574,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   function layoutRail() {
     const rail = $('rail');
     const main = $('main');
-    if (!rail || !main) return;
+    if (!rail || !main || !rail.getClientRects().length) return;
     const cards = [...rail.querySelectorAll('.card')];
     for (const c of cards) { const b = c.querySelector('.card-body'); if (b) b.classList.toggle('clip', b.scrollHeight > b.clientHeight + 2); }
     if (!cards.length || getComputedStyle(cards[0]).position !== 'absolute') { rail.style.minHeight = ''; return; }
@@ -1427,7 +1593,24 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     const last = items.length - 1;
     rail.style.minHeight = Math.ceil(pos[last] + items[last].h + 24) + 'px';
   }
+  function showPanel(id,visible,remember=true){
+    const button=$('toggle-'+id);
+    const label=id==='rail'?'备注':'目录';
+    $('app').classList.toggle('hide-'+id,!visible);
+    button.setAttribute('aria-expanded',String(visible));
+    button.title=(visible?'收起':'展开')+label;
+    button.setAttribute('aria-label',button.title);
+    button.textContent=label+(visible?' −':' +');
+    if(remember)local.set('show-'+id,visible);
+    layoutRail();
+  }
+  for(const id of ['toc','rail']){
+    const button=$('toggle-'+id);
+    button.onclick=()=>showPanel(id,$('app').classList.contains('hide-'+id));
+    showPanel(id,local.get('show-'+id,true),false);
+  }
   function activate(t) {
+    if(t && $('app').classList.contains('hide-rail'))showPanel('rail',true);
     S.active = t || null;
     document.querySelectorAll('#rail .card').forEach((c) => c.classList.toggle('on', c.dataset.t === S.active));
     document.querySelectorAll('#main .cm').forEach((s) => s.classList.toggle('on', s.dataset.t === S.active));
@@ -1601,7 +1784,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     show(opt);
   }
   function show(opt) {
-    if (opt.note) S.active = opt.note;
+    if (opt.note) { showPanel('rail',true); S.active = opt.note; }
     renderStream();
     // 从备注页点顶栏的「预习」「学」「复习」：回到开头那一页，再滚到那一段
     const part = opt.part ? $('part-' + opt.part) : null;
@@ -1657,7 +1840,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
       width = Math.max(width, x + BW);
       html += '<div class="mblock' + (t ? '' : ' mb-root') + (t === S.page ? ' cur' : '') + '" data-t="' + esc(t) + '"' + tagAttr(t) + ' style="left:' + x + 'px;top:' + top + 'px;width:' + BW + 'px">' +
         '<button type="button" class="mb-h" data-go="' + esc(t) + '" title="' + esc(t ? (an ? an.text : '') : TOPIC.title) + '" style="height:' + HH + 'px"><span>' + esc(t ? '「' + plain(an ? an.text : '') + '」' : TOPIC.title) + '</span></button>' +
-        qs.map((q) => '<button type="button" class="mb-q" data-go="' + esc(t) + '" data-qa="' + esc(q.id) + '" title="' + esc(q.q) + '" style="height:' + RH + 'px"><span>' + esc(q.q) + '</span></button>').join('') + '</div>';
+        qs.map((q) => '<button type="button" class="mb-q'+(summaries.has(q.id)?' stage-saved':'')+'" data-go="' + esc(t) + '" data-qa="' + esc(q.id) + '" title="' + esc(q.q) + '" style="height:' + RH + 'px"><span>' + (summaries.has(q.id)?'◆ ':'') + esc(q.q) + '</span></button>').join('') + '</div>';
       if (t && headOf(t)) html += cpickHTML(t, 'mcpick').replace('<button ', '<button style="left:' + (x + BW - 26) + 'px;top:' + (top + (HH - 18) / 2) + 'px" ');
       let cursor = top;
       qs.forEach((q, i) => {
@@ -1895,6 +2078,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     if (b <= a) return;
     if (S.draft && S.pending && S.pending.t === S.draft.t) { toast('上一个问题还在回答，等它答完。'); return; }
     S.draft = { t: newId(), anchor: { qa: info.qa.id, start: a, end: b, text: info.full.slice(a, b) } };
+    showPanel('rail',true);
     S.active = S.draft.t;
     renderStream();
     const el = document.querySelector('.card-input[data-t="' + CSS.escape(S.draft.t) + '"]');
@@ -2149,6 +2333,21 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     if (sw) { setColor(S.cpopT, sw.dataset.color); closeColorPop(); return; }
     if (!$('cpop').hidden) closeColorPop();
     // 白框右上角的复述图标：复述过就打开那一页，没复述过就开一页新的
+    if(x.closest('[data-continue]')){
+      if($('ask-input').value.trim()){toast('请先处理输入框中的草稿。');return}
+      const items=window.vlFiles?.ready('main:'+S.page);
+      if(items===false)return;
+      if(items?.length){toast('输入框有附件，请直接提问或先移除附件。');return}
+      ask('继续');
+      return;
+    }
+    const mark=x.closest('[data-stage]');
+    if(mark){
+      const id=mark.dataset.stage;
+      if(summaries.has(id))reviewStage(summaries.get(id));
+      else if(qaById(id))editStage(qaById(id));
+      return;
+    }
     const rtb = x.closest('[data-retell]');
     if (rtb) { openRetell(rtb.dataset.retell); return; }
     const kp = x.closest('[data-keep]');
@@ -2176,7 +2375,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     }
     if (!window.getSelection().isCollapsed) return;
     const cm = x.closest('#main .cm');
-    if (cm) { if (S.draft && S.draft.t !== cm.dataset.t) dropDraft(); activate(cm.dataset.t); return; }
+    if (cm) { if (S.draft && S.draft.t !== cm.dataset.t) dropDraft(); activate(S.active===cm.dataset.t && !$('app').classList.contains('hide-rail') ? null : cm.dataset.t); return; }
     const mk = x.closest('#main .hl');
     if (mk) {
       const qa = qaById(mk.closest('.qa').dataset.qa);
@@ -2233,6 +2432,10 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
     S.files = svc ? svc.files : null;
     if (svc) {
       let first = true;
+      svc.db.collection('summaries').orderBy('at').onSnapshot(s=>{
+        summaries=new Map(s.docs.map(d=>[d.id,{...d.data(),id:d.id}]));
+        if(S.qas.length&&!S.pending)renderStream();
+      });
       svc.db.collection('qa').orderBy('at').onSnapshot((s) => {
         if (S.pending) return;
         S.qas = s.docs.map((d) => d.data()).filter((q) => q && q.id);
@@ -2369,7 +2572,7 @@ small { display: block; font-size: 12.5px; color: var(--ink-3); line-height: 1.5
   }
   function pageChanged() {
     const typing = $('ask-input').value.trim();
-    if (!S.pending && !typing) location.reload();
+    if (!S.pending && !typing && !stage.open) location.reload();
     else toast('学习页更新了。手上的事做完后刷新页面，就能看到新版本。');
   }
 })();

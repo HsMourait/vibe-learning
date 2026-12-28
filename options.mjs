@@ -1,3 +1,4 @@
+import {apiModels,providerInfo} from './providers.mjs';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -32,11 +33,13 @@ export function preferences(saved) {
       stamp=time;
     }
   } catch { cached=null; }
-  const models=cached || catalog(null);
+  const models=[...(cached || catalog(null)), ...apiModels];
+  const missing=typeof saved?.model==='string'&&saved.model.startsWith('api:')&&!models.some(m=>m.id===saved.model);
+  if(missing)models.push({id:saved.model,name:'待重新连接 · '+saved.model.slice(4),levels:['auto'],connected:false});
   const initial={...factory,effort:process.env.VIBE_LEARNING_EFFORT || factory.effort};
   const defaults = valid(saved,models) ? saved : valid(initial,models) ? initial : factory;
-  return {models,defaults,factory,warning: saved && defaults!==saved ? '原设置已不可用，暂用默认值，请重新选择。' :
-    models.length===1 ? '未读取到模型列表，暂用 Codex 默认模型。' : ''};
+  return {models,providers:providerInfo(),defaults,factory,warning: models.find(m=>m.id===defaults.model)?.connected===false?'默认服务尚未连接，请重新连接或切换模型。':saved && defaults!==saved ? '原设置已不可用，暂用默认值，请重新选择。' :
+    !cached ? '未读取到模型列表，暂用 Codex 默认模型。' : ''};
 }
 
 export function argsFor(o, tools) {

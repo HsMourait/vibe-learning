@@ -208,6 +208,30 @@ const runner = `<script>
   const steps = [
     () => checkStream(),
     () => {
+      for(const id of ['rail','toc']){
+        const toggle=document.getElementById('toggle-'+id);
+        const panel=document.getElementById(id==='rail'?'rail':'page-toc');
+        if(id==='toc'&&innerWidth<1440)continue;
+        if(!toggle?.offsetWidth||!panel?.offsetWidth){out.push({where:id,kind:'侧栏或开关不可见',detail:''});continue}
+        toggle.click();
+        if(panel.offsetWidth||toggle.getAttribute('aria-expanded')!=='false')out.push({where:id,kind:'收起失败',detail:''});
+        toggle.click();
+        if(!panel.offsetWidth||toggle.getAttribute('aria-expanded')!=='true')out.push({where:id,kind:'重新展开失败',detail:''});
+      }
+      if(!document.querySelector('#main [data-continue]'))out.push({where:'继续学习',kind:'缺少快捷入口',detail:''});
+    },
+    () => {
+      const mark=sample()?.parentElement.querySelector('[data-stage="zz-check"]');
+      mark?.click();
+      const dialog=document.getElementById('stage');
+      if(!dialog?.open||!document.getElementById('stage-text')?.value.includes('一句话回答')||dialog.scrollWidth>dialog.clientWidth+1)
+        out.push({where:'阶段总结',kind:'无法从节点打开或预填总结',detail:''});
+      document.getElementById('stage-close')?.click();
+      document.getElementById('btn-stages')?.click();
+      if(!dialog?.open)out.push({where:'阶段总结',kind:'无法打开总结列表',detail:''});
+      document.getElementById('stage-close')?.click();
+    },
+    () => {
       const usage=sample()?.parentElement.querySelector('.vl-usage');
       if(!usage||usage.open||!usage.textContent.includes('130 Tokens'))out.push({where:'用量',kind:'合计或默认折叠异常',detail:''});
       else {
@@ -710,7 +734,7 @@ let total = 0;
 for (const [label, size] of [['宽屏', '1500,900'], ['中等窗口', '1143,1000'], ['大屏', '2048,1100'], ['手机', '390,844']]) {
   let dom = '';
   try {
-    dom = execFileSync(chrome, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${path.join(tmp, label)}`, `--window-size=${size}`, '--virtual-time-budget=20000', '--dump-dom', pathToFileURL(file).href],
+    dom = execFileSync(chrome, ['--headless=new', '--disable-gpu', '--no-first-run', '--no-default-browser-check', `--user-data-dir=${path.join(tmp, label)}`, `--window-size=${size}`, '--virtual-time-budget=26000', '--dump-dom', pathToFileURL(file).href],
       { windowsHide: true, encoding: 'utf8', maxBuffer: 64 * 1024 * 1024, stdio: ['ignore', 'pipe', 'ignore'], timeout: 120000 });
   } catch (e) {
     console.error(`${label}：Chrome 没跑完（${e.message.split('\n')[0]}）`);
